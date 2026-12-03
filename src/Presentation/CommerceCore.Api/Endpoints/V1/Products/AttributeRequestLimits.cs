@@ -21,4 +21,40 @@ internal static class AttributeRequestLimits
 
         return true;
     }
+
+    public static bool HasExactlyTwoProperties(
+        JsonElement value,
+        string firstName,
+        string secondName)
+    {
+        if (value.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        using JsonElement.ObjectEnumerator properties =
+            value.EnumerateObject();
+
+        if (!properties.MoveNext())
+        {
+            return false;
+        }
+
+        JsonProperty first = properties.Current;
+
+        if (!properties.MoveNext())
+        {
+            return false;
+        }
+
+        JsonProperty second = properties.Current;
+
+        if (properties.MoveNext())
+        {
+            return false;
+        }
+
+        return (first.NameEquals(firstName) && second.NameEquals(secondName)) ||
+               (first.NameEquals(secondName) && second.NameEquals(firstName));
+    }
 }

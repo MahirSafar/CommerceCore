@@ -115,6 +115,19 @@ public static class AttributeValueBagRequestParser
             return false;
         }
 
+        if (!AttributeRequestLimits.HasExactlyTwoProperties(
+                element,
+                "t",
+                "v"))
+        {
+            failures.Add(CreateFailure(
+                propertyPath,
+                "specifications.value_invalid_shape",
+                "Each specification value must contain exactly one 't' and one 'v'."));
+
+            return false;
+        }
+
         if (!TryGetString(
                 element,
                 "t",

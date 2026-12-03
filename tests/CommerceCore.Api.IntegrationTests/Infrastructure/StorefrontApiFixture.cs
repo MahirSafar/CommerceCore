@@ -276,10 +276,9 @@ public sealed class StorefrontApiFixture : IAsyncLifetime
             [first.Id.Value, second.Id.Value],
             [draft.Id.Value, inactive.Id.Value, archived.Id.Value],
             first.Variants.Single(variant => variant.IsDefault).Id.Value,
-            first.Variants
+            [.. first.Variants
                 .Where(variant => variant.Status == ProductVariantStatus.Active)
-                .Select(variant => variant.Id.Value)
-                .ToArray());
+                .Select(variant => variant.Id.Value)]);
     }
 
     private static Product CreateProduct(

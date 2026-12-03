@@ -114,14 +114,15 @@ public static class VariantOptionsRequestParser
             return false;
         }
 
-        JsonProperty[] properties = [.. element.EnumerateObject()];
-
-        if (properties.Length != 2)
+        if (!AttributeRequestLimits.HasExactlyTwoProperties(
+                element,
+                "t",
+                "v"))
         {
             failures.Add(CreateFailure(
                 propertyPath,
                 "options.value_invalid_shape",
-                "Each option value must contain exactly 't' and 'v'."));
+                "Each option value must contain exactly one 't' and one 'v'."));
 
             return false;
         }
