@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using CommerceCore.Domain.Common.Events;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
@@ -5,6 +6,7 @@ using CommerceCore.Persistence.Outbox;
 using CommerceCore.Platform.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace CommerceCore.Persistence.IntegrationTests.Outbox;
 
@@ -12,6 +14,10 @@ namespace CommerceCore.Persistence.IntegrationTests.Outbox;
 public sealed class OutboxDeliveryStoreTests(PostgreSqlFixture fixture)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    // Bounds a claim that neither ends nor waits for the row lock. A claim that
+    // skips the locked row ends within milliseconds.
+    private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(15);
 
     [Fact]
     public async Task Lease_ProtectsConcurrentClaimsAndRejectsPreviousOwner()
@@ -115,6 +121,44 @@ public sealed class OutboxDeliveryStoreTests(PostgreSqlFixture fixture)
             Assert.Null(persisted.LeaseExpiresOnUtc);
             Assert.Null(persisted.NextAttemptOnUtc);
             Assert.Equal(2, persisted.AttemptCount);
+        }
+        finally
+        {
+            tenantContext.Clear();
+        }
+    }
+
+    // Another transaction holds the only due row, as a worker that is claiming it
+    // would. The lock is taken before the claim starts, so the outcome does not
+    // depend on how the two sessions interleave.
+    [Fact]
+    public async Task Claim_WhenRowLockedByOtherTransaction_ReturnsNullWithoutBlocking()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+
+        TenantId tenantId = await fixture.CreateTenantAsync(cancellationToken);
+
+        var tenantContext = fixture.Services.GetRequiredService<TestTenantContext>();
+        tenantContext.SetTenant(tenantId);
+
+        try
+        {
+            Guid messageId = await AddMessageAsync(tenantId, cancellationToken);
+
+            LeasedOutboxMessage? whileLocked = await ClaimWhileRowIsLockedAsync(
+                tenantId,
+                messageId,
+                cancellationToken);
+
+            Assert.Null(whileLocked);
+
+            // Once the lock is gone the same row is claimed, so only the lock kept
+            // the first claim away from it.
+            LeasedOutboxMessage? afterRelease = await ClaimAsync(cancellationToken);
+
+            Assert.NotNull(afterRelease);
+            Assert.Equal(messageId, afterRelease.Id);
+            Assert.Equal(1, afterRelease.AttemptCount);
         }
         finally
         {
@@ -294,6 +338,123 @@ public sealed class OutboxDeliveryStoreTests(PostgreSqlFixture fixture)
             leaseId,
             "broker_unavailable",
             cancellationToken);
+    }
+
+    private async Task<Guid> AddMessageAsync(
+        TenantId tenantId,
+        CancellationToken cancellationToken)
+    {
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<CommerceCoreDbContext>();
+
+        Guid messageId = Guid.NewGuid();
+
+        db.OutboxMessages.Add(OutboxMessage.Create(
+            new TestEvent(messageId, DateTimeOffset.UtcNow),
+            tenantId,
+            JsonOptions));
+
+        await db.SaveChangesAsync(cancellationToken);
+
+        return messageId;
+    }
+
+    // Locks the row in a transaction of its own, claims while the lock is held, and
+    // releases the lock before it returns what the claim returned.
+    private async Task<LeasedOutboxMessage?> ClaimWhileRowIsLockedAsync(
+        TenantId tenantId,
+        Guid messageId,
+        CancellationToken cancellationToken)
+    {
+        await using NpgsqlConnection session = new(fixture.ApplicationConnectionString);
+        await session.OpenAsync(cancellationToken);
+
+        await using NpgsqlTransaction transaction =
+            await session.BeginTransactionAsync(cancellationToken);
+
+        await using NpgsqlCommand setTenant = new(
+            "SELECT set_config('app.tenant_id', @tenant_id, true)",
+            session,
+            transaction);
+
+        setTenant.Parameters.AddWithValue("tenant_id", tenantId.Value.ToString());
+
+        await setTenant.ExecuteNonQueryAsync(cancellationToken);
+
+        await using NpgsqlCommand lockRow = new(
+            """
+            SELECT id
+            FROM outbox.messages
+            WHERE id = @message_id
+            FOR UPDATE
+            """,
+            session,
+            transaction);
+
+        lockRow.Parameters.AddWithValue("message_id", messageId);
+
+        // Row-level security hides the row from a session without the tenant, and a
+        // hidden row is not locked.
+        object? lockedId = await lockRow.ExecuteScalarAsync(cancellationToken);
+
+        Assert.Equal(messageId, Assert.IsType<Guid>(lockedId));
+
+        Task<LeasedOutboxMessage?> claim = ClaimAsync(cancellationToken);
+
+        try
+        {
+            await AssertEndsWithoutWaitingAsync(session, claim, cancellationToken);
+        }
+        finally
+        {
+            // Releases a claim that waited and lets it end before the test does. The
+            // locking transaction changed nothing, so rollback equals commit.
+            await transaction.RollbackAsync(cancellationToken);
+            await Record.ExceptionAsync(() => claim);
+        }
+
+        return await claim;
+    }
+
+    // Polls until the claim ends and fails as soon as a session waits for a lock that
+    // the locking session holds. SKIP LOCKED passes over a locked row and never
+    // waits for it.
+    private static async Task AssertEndsWithoutWaitingAsync(
+        NpgsqlConnection lockingSession,
+        Task claim,
+        CancellationToken cancellationToken)
+    {
+        await using NpgsqlCommand findWaiting = new(
+            """
+            SELECT count(*)
+            FROM pg_locks
+            WHERE NOT granted
+              AND @locking_session_id = ANY(pg_blocking_pids(pid))
+            """,
+            lockingSession);
+
+        findWaiting.Parameters.AddWithValue(
+            "locking_session_id",
+            lockingSession.ProcessID);
+
+        long startedAt = Stopwatch.GetTimestamp();
+
+        while (!claim.IsCompleted)
+        {
+            long waiting = (long)(await findWaiting.ExecuteScalarAsync(cancellationToken))!;
+
+            if (waiting > 0)
+            {
+                Assert.Fail(
+                    "The claim waits for the row lock instead of skipping the row.");
+            }
+
+            Assert.True(
+                Stopwatch.GetElapsedTime(startedAt) < WaitLimit,
+                "The claim neither ended nor waited for the row lock.");
+
+            await Task.Delay(TimeSpan.FromMilliseconds(20), cancellationToken);
+        }
     }
 
     private sealed record TestEvent(
