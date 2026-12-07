@@ -17,6 +17,10 @@
     <ProjectReference Include="..\..\Platform\CommerceCore.Platform.ControlPlane\CommerceCore.Platform.ControlPlane.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="CommerceCore.Persistence.IntegrationTests" />
+  </ItemGroup>
+
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

@@ -17,10 +17,13 @@ public sealed class OutboxDeliveryStore(
     CommerceCoreDbContext dbContext,
     ITenantContext tenantContext) : IOutboxDeliveryStore
 {
-    private const int MaximumAttempts = 5;
+    // Internal so that the integration tests follow these limits instead of
+    // repeating them.
+    internal const int MaximumAttempts = 5;
+    internal const int InitialRetryDelaySeconds = 5;
+    internal const int MaximumRetryDelaySeconds = 300;
+
     private const int ExhaustedBatchSize = 100;
-    private const int InitialRetryDelaySeconds = 5;
-    private const int MaximumRetryDelaySeconds = 300;
 
     private readonly CommerceCoreDbContext _dbContext = dbContext;
     private readonly ITenantContext _tenantContext = tenantContext;
