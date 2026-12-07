@@ -187,6 +187,68 @@ public sealed class OutboxDispatcherTests
             Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task Dispatch_UnsupportedType_RecordsUnsupportedEventType()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+
+        ClaimReturns(_message with { Type = "Unknown.Event" });
+
+        Assert.Equal(
+            OutboxDispatchResult.FailureRecorded,
+            await _dispatcher.DispatchOnceAsync(token));
+
+        await AssertOnlyFailureAsync("unsupported_event_type", token);
+    }
+
+    [Fact]
+    public async Task Dispatch_InvalidPayload_RecordsInvalidEventPayload()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+
+        ClaimReturns(_message with { Content = "{}" });
+
+        Assert.Equal(
+            OutboxDispatchResult.FailureRecorded,
+            await _dispatcher.DispatchOnceAsync(token));
+
+        await AssertOnlyFailureAsync("invalid_event_payload", token);
+    }
+
+    private void ClaimReturns(LeasedOutboxMessage message)
+    {
+        _store.ClaimAsync(
+                Arg.Any<TimeSpan>(),
+                Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<LeasedOutboxMessage?>(message));
+    }
+
+    private async Task AssertOnlyFailureAsync(
+        string errorCode,
+        CancellationToken token)
+    {
+        await _store.Received(1).FailAsync(
+            Arg.Any<Guid>(),
+            Arg.Any<Guid>(),
+            Arg.Any<string>(),
+            Arg.Any<CancellationToken>());
+
+        await _store.Received(1).FailAsync(
+            _message.Id,
+            _message.LeaseId,
+            errorCode,
+            token);
+
+        await _publisher.DidNotReceive().PublishAsync(
+            Arg.Any<OutboundEvent>(),
+            Arg.Any<CancellationToken>());
+
+        await _store.DidNotReceive().CompleteAsync(
+            Arg.Any<Guid>(),
+            Arg.Any<Guid>(),
+            Arg.Any<CancellationToken>());
+    }
+
     private static LeasedOutboxMessage CreateMessage()
     {
         var domainEvent = new ProductCreatedDomainEvent(
