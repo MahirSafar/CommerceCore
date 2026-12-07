@@ -198,7 +198,7 @@ public sealed class OutboxDeliveryStoreTests(PostgreSqlFixture fixture)
 
             await db.SaveChangesAsync(cancellationToken);
 
-            for (int attempt = 1; attempt <= 5; attempt++)
+            for (int attempt = 1; attempt <= OutboxDeliveryStore.MaximumAttempts; attempt++)
             {
                 var claimed = await ClaimAsync(cancellationToken);
 
@@ -206,7 +206,7 @@ public sealed class OutboxDeliveryStoreTests(PostgreSqlFixture fixture)
                 Assert.Equal(messageId, claimed.Id);
                 Assert.Equal(attempt, claimed.AttemptCount);
 
-                if (crashOnLastAttempt && attempt == 5)
+                if (crashOnLastAttempt && attempt == OutboxDeliveryStore.MaximumAttempts)
                 {
                     // Aktiv son lease vaxtından əvvəl dead edilməməlidir.
                     Assert.Null(await ClaimAsync(cancellationToken));
@@ -252,7 +252,7 @@ public sealed class OutboxDeliveryStoreTests(PostgreSqlFixture fixture)
                 Assert.Null(failed.LeaseId);
                 Assert.Null(failed.LeaseExpiresOnUtc);
 
-                if (attempt < 5)
+                if (attempt < OutboxDeliveryStore.MaximumAttempts)
                 {
                     Assert.NotNull(failed.NextAttemptOnUtc);
                     Assert.Null(failed.DeadLetteredOnUtc);
@@ -278,12 +278,89 @@ public sealed class OutboxDeliveryStoreTests(PostgreSqlFixture fixture)
                 .AsNoTracking()
                 .SingleAsync(m => m.Id == messageId, cancellationToken);
 
-            Assert.Equal(5, terminal.AttemptCount);
+            Assert.Equal(OutboxDeliveryStore.MaximumAttempts, terminal.AttemptCount);
             Assert.NotNull(terminal.DeadLetteredOnUtc);
             Assert.Null(terminal.ProcessedOnUtc);
             Assert.Null(terminal.NextAttemptOnUtc);
             Assert.Null(terminal.LeaseId);
             Assert.Null(terminal.LeaseExpiresOnUtc);
+        }
+        finally
+        {
+            tenantContext.Clear();
+        }
+    }
+
+    public static TheoryData<int> AttemptsWithRetryLeft()
+    {
+        var attempts = new TheoryData<int>();
+
+        for (int attempt = 1; attempt < OutboxDeliveryStore.MaximumAttempts; attempt++)
+        {
+            attempts.Add(attempt);
+        }
+
+        return attempts;
+    }
+
+    // FailAsync stores its statement time plus the backoff delay. The database clock
+    // is read right before and right after the call, so the check needs no tolerance.
+    [Theory]
+    [MemberData(nameof(AttemptsWithRetryLeft))]
+    public async Task Fail_WithAttemptsLeft_SchedulesNextAttemptAfterBackoffDelay(
+        int attempt)
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+
+        TenantId tenantId = await fixture.CreateTenantAsync(cancellationToken);
+
+        var tenantContext = fixture.Services.GetRequiredService<TestTenantContext>();
+        tenantContext.SetTenant(tenantId);
+
+        try
+        {
+            await using var scope = fixture.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<CommerceCoreDbContext>();
+
+            Guid messageId = await AddMessageAsync(tenantId, cancellationToken);
+
+            // Records the earlier attempts instead of failing the row that many times.
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                UPDATE outbox.messages
+                SET attempt_count = {attempt - 1}
+                WHERE id = {messageId}
+                """,
+                cancellationToken);
+
+            LeasedOutboxMessage? claimed = await ClaimAsync(cancellationToken);
+
+            Assert.NotNull(claimed);
+            Assert.Equal(attempt, claimed.AttemptCount);
+
+            DateTimeOffset beforeFail = await ReadDatabaseClockAsync(db, cancellationToken);
+
+            Assert.True(await FailAsync(
+                messageId,
+                claimed.LeaseId,
+                cancellationToken));
+
+            DateTimeOffset afterFail = await ReadDatabaseClockAsync(db, cancellationToken);
+
+            var failed = await db.OutboxMessages
+                .AsNoTracking()
+                .SingleAsync(m => m.Id == messageId, cancellationToken);
+
+            Assert.Null(failed.DeadLetteredOnUtc);
+            Assert.NotNull(failed.NextAttemptOnUtc);
+
+            TimeSpan delay = ExpectedRetryDelay(attempt);
+
+            // The statement time of FailAsync lies between the two clock readings.
+            Assert.InRange(
+                failed.NextAttemptOnUtc.Value,
+                beforeFail + delay,
+                afterFail + delay);
         }
         finally
         {
@@ -456,6 +533,25 @@ public sealed class OutboxDeliveryStoreTests(PostgreSqlFixture fixture)
             await Task.Delay(TimeSpan.FromMilliseconds(20), cancellationToken);
         }
     }
+
+    // Reads the clock of the database server, which also supplies the statement
+    // time that FailAsync adds the delay to.
+    private static Task<DateTimeOffset> ReadDatabaseClockAsync(
+        CommerceCoreDbContext db,
+        CancellationToken cancellationToken) =>
+        db.Database
+            .SqlQueryRaw<DateTimeOffset>(
+                """
+                SELECT clock_timestamp() AS "Value"
+                """)
+            .SingleAsync(cancellationToken);
+
+    // The schedule that FailAsync promises: the initial delay doubles with every
+    // failed attempt and stops growing at the maximum.
+    private static TimeSpan ExpectedRetryDelay(int attempt) =>
+        TimeSpan.FromSeconds(Math.Min(
+            OutboxDeliveryStore.MaximumRetryDelaySeconds,
+            OutboxDeliveryStore.InitialRetryDelaySeconds * Math.Pow(2, attempt - 1)));
 
     private sealed record TestEvent(
         Guid EventId,
