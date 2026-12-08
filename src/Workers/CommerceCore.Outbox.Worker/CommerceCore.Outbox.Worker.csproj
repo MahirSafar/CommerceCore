@@ -20,4 +20,8 @@
     <ProjectReference Include="..\..\Infrastructure\CommerceCore.Persistence\CommerceCore.Persistence.csproj" />
     <ProjectReference Include="..\..\Modules\Catalog\CommerceCore.Modules.Catalog.Contracts\CommerceCore.Modules.Catalog.Contracts.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="CommerceCore.Outbox.Worker.IntegrationTests" />
+  </ItemGroup>
 </Project>

@@ -1,5 +1,6 @@
 using CommerceCore.Outbox.Worker.Configuration;
 using CommerceCore.Outbox.Worker.Dispatching;
+using CommerceCore.Outbox.Worker.Messaging;
 using CommerceCore.Platform.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -16,9 +17,11 @@ public sealed class OutboxWorkerLifecycleTests
         CancellationToken token = TestContext.Current.CancellationToken;
 
         var scopeFactory = Substitute.For<IServiceScopeFactory>();
+        var publisherFactory = Substitute.For<IEventPublisherFactory>();
 
         using var worker = new OutboxWorker(
             scopeFactory,
+            publisherFactory,
             Options.Create(new RabbitMqOptions { DispatcherEnabled = false }),
             NullLogger<OutboxWorker>.Instance);
 
@@ -32,6 +35,8 @@ public sealed class OutboxWorkerLifecycleTests
         await worker.StopAsync(token);
 
         scopeFactory.DidNotReceive().CreateScope();
+        await publisherFactory.DidNotReceive().CreateAsync(
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]

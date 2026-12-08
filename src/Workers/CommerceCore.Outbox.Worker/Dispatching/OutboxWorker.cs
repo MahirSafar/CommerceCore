@@ -1,5 +1,5 @@
 using CommerceCore.Outbox.Worker.Configuration;
-using CommerceCore.Outbox.Worker.RabbitMq;
+using CommerceCore.Outbox.Worker.Messaging;
 using CommerceCore.Persistence;
 using CommerceCore.Persistence.Outbox;
 using CommerceCore.Platform.Contracts;
@@ -11,15 +11,18 @@ namespace CommerceCore.Outbox.Worker.Dispatching;
 
 public sealed partial class OutboxWorker(
     IServiceScopeFactory scopeFactory,
+    IEventPublisherFactory publisherFactory,
     IOptions<RabbitMqOptions> options,
     ILogger<OutboxWorker> logger) : BackgroundService
 {
     private const int TenantPageSize = 100;
-    private const int MessagesPerTenant = 10;
-    private static readonly TimeSpan IdleDelay = TimeSpan.FromSeconds(2);
-    private static readonly TimeSpan FailureDelay = TimeSpan.FromSeconds(5);
+
+    // Internal so that the worker tests follow this limit instead of
+    // repeating it.
+    internal const int MessagesPerTenant = 10;
 
     private readonly IServiceScopeFactory _scopeFactory = scopeFactory;
+    private readonly IEventPublisherFactory _publisherFactory = publisherFactory;
     private readonly RabbitMqOptions _options = options.Value;
     private readonly ILogger<OutboxWorker> _logger = logger;
     private Guid _lastTenantId;
@@ -36,7 +39,7 @@ public sealed partial class OutboxWorker(
         {
             try
             {
-                await using RabbitMqEventPublisher publisher = await CreatePublisherAsync(stoppingToken);
+                await using IEventPublisher publisher = await _publisherFactory.CreateAsync(stoppingToken);
                 await RunSessionAsync(publisher, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -50,7 +53,7 @@ public sealed partial class OutboxWorker(
 
             try
             {
-                await Task.Delay(FailureDelay, stoppingToken);
+                await Task.Delay(_options.FailureDelay, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -59,18 +62,8 @@ public sealed partial class OutboxWorker(
         }
     }
 
-    private async Task<RabbitMqEventPublisher> CreatePublisherAsync(
-        CancellationToken cancellationToken)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        return await RabbitMqEventPublisher.CreateAsync(
-            _options,
-            timeout.Token);
-    }
-
     private async Task RunSessionAsync(
-        RabbitMqEventPublisher publisher,
+        IEventPublisher publisher,
         CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
@@ -80,7 +73,7 @@ public sealed partial class OutboxWorker(
             if (tenantIds.Length == 0)
             {
                 _lastTenantId = Guid.Empty;
-                await Task.Delay(IdleDelay, cancellationToken);
+                await Task.Delay(_options.IdleDelay, cancellationToken);
                 continue;
             }
 
@@ -124,7 +117,7 @@ public sealed partial class OutboxWorker(
 
     private async Task<OutboxDispatchResult> DispatchTenantAsync(
         TenantId tenantId,
-        RabbitMqEventPublisher publisher,
+        IEventPublisher publisher,
         CancellationToken cancellationToken)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();

@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="CommerceCore.Persistence.IntegrationTests" />
+    <InternalsVisibleTo Include="CommerceCore.Outbox.Worker.IntegrationTests" />
   </ItemGroup>
 
   <PropertyGroup>

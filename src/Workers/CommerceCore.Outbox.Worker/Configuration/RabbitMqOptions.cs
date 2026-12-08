@@ -25,4 +25,20 @@ public sealed class RabbitMqOptions
     public string ExchangeName { get; init; } = string.Empty;
 
     public bool DispatcherEnabled { get; init; }
+
+    // A bare number binds as days ("2" is two days), so the upper bound
+    // also rejects a delay that was meant in seconds.
+    [Range(
+        typeof(TimeSpan),
+        "00:00:00.001",
+        "00:05:00",
+        ParseLimitsInInvariantCulture = true)]
+    public TimeSpan IdleDelay { get; init; } = TimeSpan.FromSeconds(2);
+
+    [Range(
+        typeof(TimeSpan),
+        "00:00:00.001",
+        "00:05:00",
+        ParseLimitsInInvariantCulture = true)]
+    public TimeSpan FailureDelay { get; init; } = TimeSpan.FromSeconds(5);
 }

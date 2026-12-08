@@ -1,4 +1,5 @@
 using CommerceCore.Outbox.Worker.Dispatching;
+using CommerceCore.Outbox.Worker.Messaging;
 using CommerceCore.Outbox.Worker.RabbitMq;
 using CommerceCore.Persistence;
 using CommerceCore.Persistence.Interceptors;
@@ -47,6 +48,9 @@ public static class WorkerServiceRegistration
                 });
         }
 
+        // The worker needs the factory even while disabled, because its
+        // constructor takes one; it is only called when dispatching runs.
+        builder.Services.AddSingleton<IEventPublisherFactory, RabbitMqEventPublisherFactory>();
         builder.Services.AddHostedService<RabbitMqTopologyVerifier>();
         builder.Services.AddHostedService<OutboxWorker>();
     }

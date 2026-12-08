@@ -1,6 +1,6 @@
 namespace CommerceCore.Outbox.Worker.Messaging;
 
-public interface IEventPublisher
+public interface IEventPublisher : IAsyncDisposable
 {
     Task PublishAsync(
         OutboundEvent message,
