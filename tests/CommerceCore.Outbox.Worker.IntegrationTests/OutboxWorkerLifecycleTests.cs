@@ -40,6 +40,48 @@ public sealed class OutboxWorkerLifecycleTests
     }
 
     [Fact]
+    public async Task StopDuringFailureDelay_EndsWorkerCleanly()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+
+        var publisherFactory = Substitute.For<IEventPublisherFactory>();
+        var failed = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        publisherFactory.CreateAsync(Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                failed.TrySetResult();
+                return Task.FromException<IEventPublisher>(
+                    new IOException("Simulated broker outage."));
+            });
+
+        using var worker = new OutboxWorker(
+            Substitute.For<IServiceScopeFactory>(),
+            publisherFactory,
+            Options.Create(new RabbitMqOptions
+            {
+                DispatcherEnabled = true,
+                FailureDelay = TimeSpan.FromMinutes(5)
+            }),
+            NullLogger<OutboxWorker>.Instance);
+
+        await worker.StartAsync(token);
+        await failed.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+
+        // Stopping must end the delay at once, not wait it out.
+        using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(token);
+        shutdown.CancelAfter(TimeSpan.FromSeconds(5));
+
+        await worker.StopAsync(shutdown.Token);
+
+        Assert.NotNull(worker.ExecuteTask);
+        Assert.True(worker.ExecuteTask.IsCompletedSuccessfully);
+        await publisherFactory.Received(1).CreateAsync(
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public void TenantContext_IsScopedAndCannotBeReassigned()
     {
         var services = new ServiceCollection();
