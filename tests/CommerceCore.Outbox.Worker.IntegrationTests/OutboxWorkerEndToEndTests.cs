@@ -138,7 +138,10 @@ public sealed class OutboxWorkerEndToEndTests(RabbitMqFixture rabbitMq)
                 else
                 {
                     int minimumAttempts = message.Id == seeded[0].Id ? 2 : 1;
-                    Assert.InRange(message.AttemptCount, minimumAttempts, 5);
+                    Assert.InRange(
+                        message.AttemptCount,
+                        minimumAttempts,
+                        OutboxDeliveryStore.MaximumAttempts);
                 }
             }
         }
