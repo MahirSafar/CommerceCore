@@ -11,9 +11,7 @@ using CommerceCore.Platform.ControlPlane.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
-using Npgsql;
 using RabbitMQ.Client;
-using Testcontainers.PostgreSql;
 
 namespace CommerceCore.Outbox.Worker.IntegrationTests;
 
@@ -31,26 +29,13 @@ public sealed class OutboxWorkerEndToEndTests(RabbitMqFixture rabbitMq)
     {
         CancellationToken token = TestContext.Current.CancellationToken;
 
-        await using var postgres = new PostgreSqlBuilder("postgres:18.6")
-            .WithDatabase("outbox_e2e")
-            .WithUsername("postgres")
-            .WithPassword("DisposableAdminPassword!")
-            .Build();
+        await using OutboxWorkerDatabase database =
+            await OutboxWorkerDatabase.StartAsync(token);
 
-        await postgres.StartAsync(token);
-
-        var adminOptions = new DbContextOptionsBuilder<CommerceCoreDbContext>()
-            .UseNpgsql(postgres.GetConnectionString())
-            .Options;
-
-        await using var adminDb = new CommerceCoreDbContext(adminOptions);
-        await adminDb.Database.MigrateAsync(token);
+        await using var adminDb = database.CreateAdminContext();
 
         OutboxMessage[] seeded = await SeedAsync(adminDb, token);
-        string runtimeConnection = await CreateRuntimeRoleAsync(
-            adminDb,
-            postgres.GetConnectionString(),
-            token);
+        string runtimeConnection = database.RuntimeConnectionString;
 
         // Runtime rolu tenant sessiyası olmadan mesajları görə bilməməlidir.
         var runtimeOptions = new DbContextOptionsBuilder<CommerceCoreDbContext>()
@@ -282,53 +267,6 @@ public sealed class OutboxWorkerEndToEndTests(RabbitMqFixture rabbitMq)
         await db.SaveChangesAsync(token);
 
         return messages;
-    }
-
-    private static async Task<string> CreateRuntimeRoleAsync(
-        CommerceCoreDbContext adminDb,
-        string adminConnection,
-        CancellationToken token)
-    {
-        string provisioningSql = await File.ReadAllTextAsync(
-            Path.Combine(AppContext.BaseDirectory, "provision-outbox-role.sql"),
-            token);
-
-        await adminDb.Database.ExecuteSqlRawAsync(provisioningSql, token);
-
-        await adminDb.Database.ExecuteSqlRawAsync(
-            """
-            ALTER ROLE commercecore_outbox PASSWORD 'DisposableWorkerPassword!';
-            """,
-            token);
-
-        // Provisioning is repeatable and must preserve existing credentials.
-        await adminDb.Database.ExecuteSqlRawAsync(provisioningSql, token);
-
-        string runtimeConnection = new NpgsqlConnectionStringBuilder(adminConnection)
-        {
-            Username = "commercecore_outbox",
-            Password = "DisposableWorkerPassword!"
-        }.ConnectionString;
-
-        await using var connection = new NpgsqlConnection(runtimeConnection);
-        await connection.OpenAsync(token);
-        await using var privileges = connection.CreateCommand();
-        privileges.CommandText = """
-            SELECT current_user = 'commercecore_outbox'
-                AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolinherit
-                         OR rolreplication OR rolbypassrls)
-                AND has_table_privilege(current_user, 'platform.tenants', 'SELECT')
-                AND NOT has_table_privilege(current_user, 'platform.tenants', 'INSERT, UPDATE, DELETE')
-                AND NOT has_table_privilege(current_user, 'platform.tenant_memberships', 'SELECT')
-                AND has_table_privilege(current_user, 'outbox.messages', 'SELECT')
-                AND has_table_privilege(current_user, 'outbox.messages', 'UPDATE')
-                AND NOT has_table_privilege(current_user, 'outbox.messages', 'INSERT, DELETE, TRUNCATE')
-                AND NOT has_schema_privilege(current_user, 'catalog', 'USAGE')
-            FROM pg_roles WHERE rolname = current_user;
-            """;
-        Assert.Equal(true, await privileges.ExecuteScalarAsync(token));
-
-        return runtimeConnection;
     }
 
     private static async Task WaitForCompletionAsync(
