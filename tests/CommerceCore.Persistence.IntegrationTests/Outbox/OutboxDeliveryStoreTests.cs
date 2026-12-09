@@ -270,6 +270,13 @@ public sealed class OutboxDeliveryStoreTests(PostgreSqlFixture fixture)
                         """,
                         cancellationToken);
                 }
+                else
+                {
+                    // Son xəta sətri özü dead-letter edir və öz kodunu saxlayır.
+                    Assert.Null(failed.NextAttemptOnUtc);
+                    Assert.NotNull(failed.DeadLetteredOnUtc);
+                    Assert.Equal("broker_unavailable", failed.LastError);
+                }
             }
 
             Assert.Null(await ClaimAsync(cancellationToken));
@@ -284,6 +291,11 @@ public sealed class OutboxDeliveryStoreTests(PostgreSqlFixture fixture)
             Assert.Null(terminal.NextAttemptOnUtc);
             Assert.Null(terminal.LeaseId);
             Assert.Null(terminal.LeaseExpiresOnUtc);
+
+            // Son cəhd çökəndə sətri sweep dead-letter edir və öz kodunu yazır.
+            Assert.Equal(
+                crashOnLastAttempt ? "delivery_attempts_exhausted" : "broker_unavailable",
+                terminal.LastError);
         }
         finally
         {
