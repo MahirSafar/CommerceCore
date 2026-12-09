@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using CommerceCore.Application.Common.Abstractions;
 using CommerceCore.Domain.Catalog.Attributes.ValueObjects;
 using CommerceCore.Domain.Catalog.Products;
@@ -13,9 +14,13 @@ using CommerceCore.Persistence;
 using CommerceCore.Persistence.Interceptors;
 using CommerceCore.Platform.Contracts;
 using CommerceCore.Platform.ControlPlane.Entities;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Tokens;
 using Npgsql;
 using Testcontainers.PostgreSql;
 
@@ -25,6 +30,10 @@ public sealed class StorefrontApiFixture : IAsyncLifetime
 {
     public const string AzerbaijaniHostName = "store-a-az.example.com";
     public const string FallbackHostName = "store-a-de.example.com";
+
+    // The subject of the admin API tests. It has an active membership in
+    // StoreA's tenant.
+    public const string AdminSubject = "catalog-admin";
 
     private readonly PostgreSqlContainer _postgres =
         new PostgreSqlBuilder("postgres:18.6")
@@ -41,6 +50,10 @@ public sealed class StorefrontApiFixture : IAsyncLifetime
 
     internal string RuntimeConnectionString { get; private set; } =
         string.Empty;
+
+    // The superuser connection bypasses row-level security, so tests read
+    // through it what a request wrote.
+    internal string AdminConnectionString => _postgres.GetConnectionString();
 
     public async ValueTask InitializeAsync()
     {
@@ -90,6 +103,11 @@ public sealed class StorefrontApiFixture : IAsyncLifetime
                     MarketId.From("AZ"),
                     "de"));
 
+            database.TenantMemberships.Add(
+                TenantMembership.Create(
+                    TenantId.From(StoreA.TenantId),
+                    AdminSubject));
+
             await database.SaveChangesAsync(cancellationToken);
 
             StoreB = await SeedStoreAsync(
@@ -125,6 +143,20 @@ public sealed class StorefrontApiFixture : IAsyncLifetime
                 BaseAddress = new Uri($"https://{hostName}"),
                 AllowAutoRedirect = false
             });
+    }
+
+    public HttpClient CreateAdminClient(string hostName)
+    {
+        string token = TestJwt.CreateToken(
+            AdminSubject,
+            TestJwt.AllCatalogScopes);
+
+        HttpClient client = CreateClient(hostName);
+
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", token);
+
+        return client;
     }
 
     public async ValueTask DisposeAsync()
@@ -373,6 +405,30 @@ public sealed class StorefrontApiFixture : IAsyncLifetime
             builder.UseSetting(
                 "ConnectionStrings:CommerceCoreDatabase",
                 connectionString);
+
+            // Replaces the Development user-jwts validation, so the tests sign
+            // their own tokens. Authority and MetadataAddress stay empty, so no
+            // metadata is fetched.
+            builder.ConfigureTestServices(services =>
+                services.PostConfigure<JwtBearerOptions>(
+                    JwtBearerDefaults.AuthenticationScheme,
+                    options =>
+                    {
+                        options.TokenValidationParameters =
+                            new TokenValidationParameters
+                            {
+                                ValidateIssuer = true,
+                                ValidateAudience = true,
+                                ValidateLifetime = true,
+                                ValidateIssuerSigningKey = true,
+                                ValidIssuer = TestJwt.Issuer,
+                                ValidAudience = TestJwt.Audience,
+                                IssuerSigningKey = TestJwt.SigningKey
+                            };
+
+                        options.Authority = string.Empty;
+                        options.MetadataAddress = string.Empty;
+                    }));
         }
     }
 }
