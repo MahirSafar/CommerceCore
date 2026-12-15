@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text;
 using CommerceCore.Platform.Contracts;
 using CommerceCore.Platform.ControlPlane;
 using CommerceCore.Platform.ControlPlane.Entities;
@@ -11,6 +12,16 @@ namespace CommerceCore.Api.UnitTests;
 
 public sealed class TenantResolutionMiddlewareTests
 {
+    // The responses the tenancy middlewares write today. R2.5 changes them:
+    // S2-API-05 turns the 400 and 403 bodies into problem details, and
+    // S2-API-04 replaces the empty 401 with a Bearer challenge. These
+    // assertions are meant to fail then and to change with that step.
+    private const string InvalidStorefrontBody =
+        """{"title":"Invalid Storefront","status":400,"detail":"Storefront was not found or is inactive."}""";
+
+    private const string MembershipForbiddenBody =
+        """{"title":"Tenant Membership Forbidden","status":403,"detail":"Authenticated user has no active membership in this tenant."}""";
+
     private readonly IPlatformTenantStore _tenantStore = Substitute.For<IPlatformTenantStore>();
 
     [Fact]
@@ -61,8 +72,7 @@ public sealed class TenantResolutionMiddlewareTests
 
         // Assert
         Assert.True(nextCalled);
-        var resolved = context.Items["__TenantContext"] as ITenantContext;
-        Assert.NotNull(resolved);
+        var resolved = ReadTenantContext(context);
         Assert.True(resolved.IsResolved);
         Assert.Equal(tenantId, resolved.TenantId?.Value);
         Assert.Equal(storefrontId, resolved.StorefrontId?.Value);
@@ -75,6 +85,7 @@ public sealed class TenantResolutionMiddlewareTests
         var context = new DefaultHttpContext();
         context.Request.Path = "/api/storefront/products";
         context.Request.Host = new HostString("unknown.example.com");
+        context.Response.Body = new MemoryStream();
 
         _tenantStore.GetStorefrontByHostAsync("unknown.example.com", Arg.Any<CancellationToken>())
             .Returns((Storefront?)null);
@@ -91,7 +102,10 @@ public sealed class TenantResolutionMiddlewareTests
 
         // Assert
         Assert.False(nextCalled);
-        Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
+        AssertJsonResponse(
+            context,
+            StatusCodes.Status400BadRequest,
+            InvalidStorefrontBody);
     }
 
     [Fact]
@@ -141,8 +155,8 @@ public sealed class TenantResolutionMiddlewareTests
 
         Assert.True(nextCalled);
 
-        var resolved = context.Items["__TenantContext"] as ITenantContext;
-        Assert.NotNull(resolved);
+        var resolved = ReadTenantContext(context);
+        Assert.True(resolved.IsResolved);
         Assert.Equal(tenantId, resolved.TenantId);
     }
 
@@ -152,6 +166,7 @@ public sealed class TenantResolutionMiddlewareTests
         var context = new DefaultHttpContext();
         context.Request.Path = "/api/admin/products";
         context.Request.Host = new HostString("admin.example.com");
+        context.Response.Body = new MemoryStream();
 
         const string userSub = "auth0|unauthorized-user";
         context.User = new ClaimsPrincipal(
@@ -189,7 +204,10 @@ public sealed class TenantResolutionMiddlewareTests
         await middleware.InvokeAsync(context, _tenantStore);
 
         Assert.False(nextCalled);
-        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+        AssertJsonResponse(
+            context,
+            StatusCodes.Status403Forbidden,
+            MembershipForbiddenBody);
     }
 
     [Fact]
@@ -198,6 +216,7 @@ public sealed class TenantResolutionMiddlewareTests
         var context = new DefaultHttpContext();
         context.Request.Path = "/api/products";
         context.Request.Host = new HostString("store1.example.com");
+        context.Response.Body = new MemoryStream();
 
         const string userSub = "auth0|unauthorized-user";
         context.User = new ClaimsPrincipal(
@@ -233,7 +252,10 @@ public sealed class TenantResolutionMiddlewareTests
         await middleware.InvokeAsync(context, _tenantStore);
 
         Assert.False(nextCalled);
-        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+        AssertJsonResponse(
+            context,
+            StatusCodes.Status403Forbidden,
+            MembershipForbiddenBody);
     }
 
     [Fact]
@@ -242,6 +264,7 @@ public sealed class TenantResolutionMiddlewareTests
         var context = new DefaultHttpContext();
         context.Request.Path = "/api/products";
         context.Request.Host = new HostString("unknown.example.com");
+        context.Response.Body = new MemoryStream();
 
         _tenantStore.GetStorefrontByHostAsync(
                 "unknown.example.com",
@@ -259,7 +282,10 @@ public sealed class TenantResolutionMiddlewareTests
         await middleware.InvokeAsync(context, _tenantStore);
 
         Assert.False(nextCalled);
-        Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
+        AssertJsonResponse(
+            context,
+            StatusCodes.Status400BadRequest,
+            InvalidStorefrontBody);
     }
 
     [Fact]
@@ -309,6 +335,7 @@ public sealed class TenantResolutionMiddlewareTests
         var context = new DefaultHttpContext();
         context.Request.Path = "/api/products";
         context.Request.Host = new HostString("store.example.com");
+        context.Response.Body = new MemoryStream();
 
         // A claim does not make an identity authenticated.
         var identity = new ClaimsIdentity();
@@ -341,9 +368,7 @@ public sealed class TenantResolutionMiddlewareTests
         await middleware.InvokeAsync(context, _tenantStore);
 
         Assert.False(nextCalled);
-        Assert.Equal(
-            StatusCodes.Status401Unauthorized,
-            context.Response.StatusCode);
+        AssertEmptyUnauthorizedResponse(context);
 
         await _tenantStore.DidNotReceive().GetActiveMembershipAsync(
             Arg.Any<TenantId>(),
@@ -380,6 +405,7 @@ public sealed class TenantResolutionMiddlewareTests
         var context = new DefaultHttpContext();
         context.Request.Path = "/api/products";
         context.Request.Host = new HostString("store.example.com");
+        context.Response.Body = new MemoryStream();
 
         var storefront = Storefront.Create(
             StorefrontId.New(),
@@ -407,9 +433,10 @@ public sealed class TenantResolutionMiddlewareTests
 
         Assert.False(nextCalled);
         Assert.False(HttpTenantContext.HasResolvedTenant(context));
-        Assert.Equal(
+        AssertJsonResponse(
+            context,
             StatusCodes.Status400BadRequest,
-            context.Response.StatusCode);
+            InvalidStorefrontBody);
 
         await _tenantStore.DidNotReceive().GetActiveMembershipAsync(
             Arg.Any<TenantId>(),
@@ -451,6 +478,7 @@ public sealed class TenantResolutionMiddlewareTests
         var context = new DefaultHttpContext();
         context.Request.Path = "/api/storefront/products";
         context.Request.Method = HttpMethods.Get;
+        context.Response.Body = new MemoryStream();
         context.SetEndpoint(new Endpoint(
             _ => Task.CompletedTask,
             new EndpointMetadataCollection(new AllowAnonymousAttribute()),
@@ -469,9 +497,7 @@ public sealed class TenantResolutionMiddlewareTests
             TenantContext.ForTenant(TenantId.New()));
 
         Assert.False(nextCalled);
-        Assert.Equal(
-            StatusCodes.Status401Unauthorized,
-            context.Response.StatusCode);
+        AssertEmptyUnauthorizedResponse(context);
     }
 
     [Theory]
@@ -517,20 +543,187 @@ public sealed class TenantResolutionMiddlewareTests
             Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData("GET")]
+    [InlineData("HEAD")]
+    public async Task Pipeline_PublicStorefrontRead_SkipsMembership(string method)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/api/storefront/products";
+        context.Request.Method = method;
+        context.Request.Host = new HostString("store.example.com");
+        context.SetEndpoint(new Endpoint(
+            _ => Task.CompletedTask,
+            new EndpointMetadataCollection(
+                PublicStorefrontReadMetadata.Instance,
+                new AllowAnonymousAttribute()),
+            "public-storefront-read"));
+
+        TenantId tenantId = TenantId.New();
+
+        _tenantStore.GetStorefrontByHostAsync(
+                "store.example.com",
+                Arg.Any<CancellationToken>())
+            .Returns(Storefront.Create(
+                StorefrontId.New(),
+                tenantId,
+                "store.example.com",
+                MarketId.From("AZ"),
+                "az-AZ"));
+
+        bool nextCalled = false;
+
+        var middleware = CreatePipeline(_ =>
+        {
+            nextCalled = true;
+            return Task.CompletedTask;
+        });
+
+        // The request carries no identity, and a public read needs none.
+        await middleware.InvokeAsync(context, _tenantStore);
+
+        Assert.True(nextCalled);
+        Assert.Equal(tenantId, ReadTenantContext(context).TenantId);
+
+        await _tenantStore.DidNotReceive().GetActiveMembershipAsync(
+            Arg.Any<TenantId>(),
+            Arg.Any<string>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Pipeline_UpperCaseApiPath_IsResolved()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/API/products";
+        context.Request.Host = new HostString("store.example.com");
+
+        const string userSub = "upper-case-path-user";
+        context.User = new ClaimsPrincipal(
+            new ClaimsIdentity(
+                [new Claim("sub", userSub)],
+                "Bearer"));
+
+        TenantId tenantId = TenantId.New();
+
+        _tenantStore.GetStorefrontByHostAsync(
+                "store.example.com",
+                Arg.Any<CancellationToken>())
+            .Returns(Storefront.Create(
+                StorefrontId.New(),
+                tenantId,
+                "store.example.com",
+                MarketId.From("AZ"),
+                "az-AZ"));
+
+        _tenantStore.GetActiveMembershipAsync(
+                tenantId,
+                userSub,
+                Arg.Any<CancellationToken>())
+            .Returns(TenantMembership.Create(
+                tenantId,
+                userSub,
+                TenantMembershipRoles.Admin));
+
+        bool nextCalled = false;
+
+        var middleware = CreatePipeline(_ =>
+        {
+            nextCalled = true;
+            return Task.CompletedTask;
+        });
+
+        await middleware.InvokeAsync(context, _tenantStore);
+
+        // Routing matches paths ignoring case, so /API/products reaches the
+        // same endpoints as /api/products and must pass the same gate.
+        Assert.True(nextCalled);
+        Assert.Equal(tenantId, ReadTenantContext(context).TenantId);
+
+        await _tenantStore.Received(1).GetActiveMembershipAsync(
+            tenantId,
+            userSub,
+            Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Membership_AuthenticatedBlankSubject_Returns401(string subject)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/api/products";
+        context.Response.Body = new MemoryStream();
+        context.User = new ClaimsPrincipal(
+            new ClaimsIdentity(
+                [new Claim("sub", subject)],
+                "Bearer"));
+
+        bool nextCalled = false;
+        var middleware = new TenantMembershipMiddleware(_ =>
+        {
+            nextCalled = true;
+            return Task.CompletedTask;
+        });
+
+        await middleware.InvokeAsync(
+            context,
+            _tenantStore,
+            TenantContext.ForTenant(TenantId.New()));
+
+        Assert.False(nextCalled);
+        AssertEmptyUnauthorizedResponse(context);
+
+        await _tenantStore.DidNotReceive().GetActiveMembershipAsync(
+            Arg.Any<TenantId>(),
+            Arg.Any<string>(),
+            Arg.Any<CancellationToken>());
+    }
+
     private TenantResolutionMiddleware CreatePipeline(RequestDelegate next)
     {
         var membershipMiddleware = new TenantMembershipMiddleware(next);
 
+        // The membership middleware gets the tenant through HttpTenantContext,
+        // as in the host, so these tests do not depend on its item key.
         return new TenantResolutionMiddleware(context =>
-        {
-            ITenantContext tenantContext =
-                context.Items["__TenantContext"] as ITenantContext ??
-                TenantContext.Empty;
-
-            return membershipMiddleware.InvokeAsync(
+            membershipMiddleware.InvokeAsync(
                 context,
                 _tenantStore,
-                tenantContext);
-        });
+                ReadTenantContext(context)));
+    }
+
+    private static HttpTenantContext ReadTenantContext(HttpContext context)
+    {
+        return new HttpTenantContext(
+            new HttpContextAccessor { HttpContext = context });
+    }
+
+    private static void AssertJsonResponse(
+        HttpContext context,
+        int expectedStatusCode,
+        string expectedBody)
+    {
+        Assert.Equal(expectedStatusCode, context.Response.StatusCode);
+        Assert.Equal(
+            "application/json; charset=utf-8",
+            context.Response.ContentType);
+        Assert.Equal(expectedBody, ReadBody(context));
+    }
+
+    private static void AssertEmptyUnauthorizedResponse(HttpContext context)
+    {
+        Assert.Equal(
+            StatusCodes.Status401Unauthorized,
+            context.Response.StatusCode);
+        Assert.Null(context.Response.ContentType);
+        Assert.Equal(string.Empty, ReadBody(context));
+    }
+
+    private static string ReadBody(HttpContext context)
+    {
+        var body = Assert.IsType<MemoryStream>(context.Response.Body);
+
+        return Encoding.UTF8.GetString(body.ToArray());
     }
 }
