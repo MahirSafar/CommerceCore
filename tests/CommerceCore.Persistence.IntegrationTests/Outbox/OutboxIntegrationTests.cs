@@ -48,13 +48,16 @@ public sealed class OutboxIntegrationTests(
                     "Integration test product")
             ]);
 
+        // Product.Create uses this time only for its created event. It is an
+        // hour before TestClock, so the assertions below can tell the audit
+        // stamp (from IClock) apart from the event time in the outbox row.
         var product = Product.Create(
             tenantId,
             name,
             Money.Create(99.99m, "USD"),
             productType.Id,
             new DateTimeOffset(
-                2026, 8, 15, 15, 0, 0, TimeSpan.Zero));
+                2026, 8, 15, 14, 0, 0, TimeSpan.Zero));
 
         var createdEvent = Assert.IsType<ProductCreatedDomainEvent>(
             Assert.Single(product.DomainEvents));
@@ -64,7 +67,7 @@ public sealed class OutboxIntegrationTests(
         await dbContext.SaveChangesAsync(cancellationToken);
 
         Assert.Equal("integration-test", product.CreatedBy);
-        Assert.NotEqual(default, product.CreatedAtUtc);
+        Assert.Equal(PostgreSqlFixture.FixedNow, product.CreatedAtUtc);
         Assert.Null(product.UpdatedAtUtc);
         Assert.Empty(product.DomainEvents);
 

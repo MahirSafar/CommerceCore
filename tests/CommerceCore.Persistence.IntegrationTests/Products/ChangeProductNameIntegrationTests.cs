@@ -76,7 +76,7 @@ public sealed class ChangeProductNameIntegrationTests(
         Assert.Equal(
             "New product name",
             persistedProduct.Name.Get(LanguageCode.Create("en")));
-        Assert.NotNull(persistedProduct.UpdatedAtUtc);
+        Assert.Equal(PostgreSqlFixture.FixedNow, persistedProduct.UpdatedAtUtc);
         Assert.Equal("integration-test", persistedProduct.UpdatedBy);
     }
 

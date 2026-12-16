@@ -66,7 +66,7 @@ public sealed class ChangeProductPriceIntegrationTests(
 
         Assert.Equal(169.99m, persistedProduct.Price.Amount);
         Assert.Equal("USD", persistedProduct.Price.Currency);
-        Assert.NotNull(persistedProduct.UpdatedAtUtc);
+        Assert.Equal(PostgreSqlFixture.FixedNow, persistedProduct.UpdatedAtUtc);
         Assert.Equal("integration-test", persistedProduct.UpdatedBy);
     }
 

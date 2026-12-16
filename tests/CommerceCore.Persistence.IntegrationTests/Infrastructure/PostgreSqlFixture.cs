@@ -14,6 +14,11 @@ public sealed class PostgreSqlFixture : IAsyncLifetime
 {
     private const string AppRolePassword = "TestAppPassword123!";
 
+    // TestClock returns this instant. Tests compare audit timestamps with it,
+    // which shows that the auditing interceptor stamps the time from IClock.
+    public static readonly DateTimeOffset FixedNow =
+        new(2026, 8, 15, 15, 0, 0, TimeSpan.Zero);
+
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18.6")
         .WithDatabase("commercecore_integration")
         .WithUsername("postgres")
@@ -225,8 +230,7 @@ public sealed class PostgreSqlFixture : IAsyncLifetime
 
     private sealed class TestClock : IClock
     {
-        public DateTimeOffset UtcNow =>
-            new(2026, 8, 15, 15, 0, 0, TimeSpan.Zero);
+        public DateTimeOffset UtcNow => FixedNow;
     }
 
     private sealed class TestCurrentUser : ICurrentUser
