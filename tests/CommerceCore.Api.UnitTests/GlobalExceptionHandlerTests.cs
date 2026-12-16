@@ -155,6 +155,9 @@ public sealed class GlobalExceptionHandlerTests
             document.RootElement.GetProperty("type").GetString());
     }
 
+    // Calls the handler directly. In the pipeline ExceptionHandlerMiddleware
+    // answers an aborted request before any IExceptionHandler runs;
+    // AbortedRequestTests covers that path.
     [Fact]
     public async Task TryHandleAsync_WithCancelledRequest_DoesNotWriteProblemResponse()
     {

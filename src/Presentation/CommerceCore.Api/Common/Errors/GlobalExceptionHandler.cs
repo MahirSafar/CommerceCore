@@ -211,6 +211,11 @@ public sealed partial class GlobalExceptionHandler(
     {
         switch (exception)
         {
+            // In the pipeline ExceptionHandlerMiddleware answers a client
+            // abort itself (status 499, a Debug log entry) and calls no
+            // IExceptionHandler. This case covers direct calls and an abort
+            // that lands after the middleware's own check.
+            // AbortedRequestTests pins the pipeline behaviour.
             case OperationCanceledException
                 when httpContext.RequestAborted.IsCancellationRequested:
                 return true;
