@@ -159,6 +159,14 @@ public sealed class StorefrontApiFixture : IAsyncLifetime
         return client;
     }
 
+    // Another host with the same settings on the given connection string,
+    // for tests that need the database out of reach. The caller disposes it.
+    internal static WebApplicationFactory<Program> CreateApplication(
+        string connectionString)
+    {
+        return new ApiApplication(connectionString);
+    }
+
     public async ValueTask DisposeAsync()
     {
         try
