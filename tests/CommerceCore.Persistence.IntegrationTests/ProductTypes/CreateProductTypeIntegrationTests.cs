@@ -3,10 +3,9 @@ using CommerceCore.Application.Catalog.ProductTypes.Commands.CreateProductType;
 using CommerceCore.Domain.Catalog.ProductTypes;
 using CommerceCore.Domain.Catalog.ProductTypes.Exceptions;
 using CommerceCore.Domain.Catalog.ProductTypes.ValueObjects;
-using CommerceCore.Modules.Catalog.Application.Common.Abstractions.Persistence;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
 using CommerceCore.Persistence.ProductTypes;
-using CommerceCore.Platform.Contracts;
+using Mediator;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -17,7 +16,7 @@ public sealed class CreateProductTypeIntegrationTests(
     PostgreSqlFixture fixture)
 {
     [Fact]
-    public async Task Handle_WithParent_CreatesProductTypeHierarchy()
+    public async Task Send_WithParent_CreatesProductTypeHierarchy()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
 
@@ -28,25 +27,16 @@ public sealed class CreateProductTypeIntegrationTests(
         CommerceCoreDbContext dbContext = scope.ServiceProvider
             .GetRequiredService<CommerceCoreDbContext>();
 
-        IProductTypeSchemaCoordinator schemaCoordinator = scope.ServiceProvider
-            .GetRequiredService<IProductTypeSchemaCoordinator>();
+        ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
-        ITenantContext tenantContext = scope.ServiceProvider
-            .GetRequiredService<ITenantContext>();
-
-        CreateProductTypeCommandHandler handler = new(
-            dbContext,
-            schemaCoordinator,
-            tenantContext);
-
-        CreateProductTypeResult rootResult = await handler.Handle(
+        CreateProductTypeResult rootResult = await sender.Send(
             new CreateProductTypeCommand(
                 $"root_{Guid.NewGuid():N}",
                 ParentProductTypeId: null,
                 IsAssignable: false),
             cancellationToken);
 
-        CreateProductTypeResult childResult = await handler.Handle(
+        CreateProductTypeResult childResult = await sender.Send(
             new CreateProductTypeCommand(
                 $"child_{Guid.NewGuid():N}",
                 ParentProductTypeId: rootResult.ProductTypeId,
@@ -95,19 +85,8 @@ public sealed class CreateProductTypeIntegrationTests(
 
         await using AsyncServiceScope scope = fixture.Services.CreateAsyncScope();
 
-        CommerceCoreDbContext dbContext = scope.ServiceProvider
-            .GetRequiredService<CommerceCoreDbContext>();
-
-        IProductTypeSchemaCoordinator schemaCoordinator = scope.ServiceProvider
-            .GetRequiredService<IProductTypeSchemaCoordinator>();
-
-        ITenantContext tenantContext = scope.ServiceProvider
-            .GetRequiredService<ITenantContext>();
-
-        CreateProductTypeCommandHandler handler = new(
-            dbContext,
-            schemaCoordinator,
-            tenantContext);
+        CreateProductTypeCommandHandler handler = ActivatorUtilities
+            .CreateInstance<CreateProductTypeCommandHandler>(scope.ServiceProvider);
 
         ProductTypeDomainException exception = await Assert.ThrowsAsync<ProductTypeDomainException>(
             () => handler.Handle(

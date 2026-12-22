@@ -5,6 +5,7 @@ using CommerceCore.Domain.Catalog.ProductTypes.ValueObjects;
 using CommerceCore.Modules.Catalog.Application.Common.Abstractions.Persistence;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
 using CommerceCore.Platform.Contracts;
+using Mediator;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace CommerceCore.Persistence.IntegrationTests.ProductTypes;
@@ -14,7 +15,7 @@ public sealed class GetProductTypeSchemaQueryIntegrationTests(
     PostgreSqlFixture fixture)
 {
     [Fact]
-    public async Task Handle_ReturnsInheritedAttributeAndOptions()
+    public async Task Send_ReturnsInheritedAttributeAndOptions()
     {
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
@@ -70,7 +71,7 @@ public sealed class GetProductTypeSchemaQueryIntegrationTests(
     }
 
     [Fact]
-    public async Task Handle_ForeignTenantCannotReadSchema()
+    public async Task Send_ForeignTenantCannotReadSchema()
     {
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
@@ -124,7 +125,7 @@ public sealed class GetProductTypeSchemaQueryIntegrationTests(
     }
 
     [Fact]
-    public async Task Handle_MissingSchemaReturnsNull()
+    public async Task Send_MissingSchemaReturnsNull()
     {
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
@@ -149,7 +150,7 @@ public sealed class GetProductTypeSchemaQueryIntegrationTests(
     }
 
     [Fact]
-    public async Task Handle_WithoutTenantRejectsRequest()
+    public async Task Send_WithoutTenantRejectsRequest()
     {
         fixture.Services
             .GetRequiredService<TestTenantContext>()
@@ -182,17 +183,10 @@ public sealed class GetProductTypeSchemaQueryIntegrationTests(
     {
         await using var scope = fixture.Services.CreateAsyncScope();
 
-        var reader = scope.ServiceProvider
-            .GetRequiredService<IProductTypeEffectiveSchemaReader>();
+        var sender = scope.ServiceProvider
+            .GetRequiredService<ISender>();
 
-        var context = scope.ServiceProvider
-            .GetRequiredService<ITenantContext>();
-
-        var handler = new GetProductTypeSchemaQueryHandler(
-            reader,
-            context);
-
-        ProductTypeSchemaResult? result = await handler.Handle(
+        ProductTypeSchemaResult? result = await sender.Send(
             new GetProductTypeSchemaQuery(productTypeId),
             cancellationToken);
 

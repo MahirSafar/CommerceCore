@@ -5,10 +5,9 @@ using CommerceCore.Application.Catalog.ProductTypes.Commands.DefineAttribute;
 using CommerceCore.Domain.Catalog.ProductTypes;
 using CommerceCore.Domain.Catalog.ProductTypes.Enums;
 using CommerceCore.Domain.Catalog.ProductTypes.ValueObjects;
-using CommerceCore.Modules.Catalog.Application.Common.Abstractions.Persistence;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
 using CommerceCore.Persistence.ProductTypes;
-using CommerceCore.Platform.Contracts;
+using Mediator;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -19,7 +18,7 @@ public sealed class AddAttributeOptionIntegrationTests(
     PostgreSqlFixture fixture)
 {
     [Fact]
-    public async Task Handle_OnParent_RefreshesDescendantEffectiveSchema()
+    public async Task Send_OnParent_RefreshesDescendantEffectiveSchema()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
 
@@ -30,19 +29,8 @@ public sealed class AddAttributeOptionIntegrationTests(
         CommerceCoreDbContext dbContext = scope.ServiceProvider
             .GetRequiredService<CommerceCoreDbContext>();
 
-        IProductTypeSchemaCoordinator schemaCoordinator = scope.ServiceProvider
-            .GetRequiredService<IProductTypeSchemaCoordinator>();
-
-        IAttributeDefinitionRegistry attributeDefinitionRegistry = scope.ServiceProvider
-            .GetRequiredService<IAttributeDefinitionRegistry>();
-
-        ITenantContext tenantContext = scope.ServiceProvider
-            .GetRequiredService<ITenantContext>();
-
-        CreateProductTypeCommandHandler createHandler = new(
-            dbContext,
-            schemaCoordinator,
-            tenantContext);
+        CreateProductTypeCommandHandler createHandler = ActivatorUtilities
+            .CreateInstance<CreateProductTypeCommandHandler>(scope.ServiceProvider);
 
         CreateProductTypeResult rootResult = await createHandler.Handle(
             new CreateProductTypeCommand(
@@ -58,10 +46,8 @@ public sealed class AddAttributeOptionIntegrationTests(
                 IsAssignable: true),
             cancellationToken);
 
-        DefineAttributeCommandHandler defineAttributeHandler = new(
-            dbContext,
-            schemaCoordinator,
-            attributeDefinitionRegistry);
+        DefineAttributeCommandHandler defineAttributeHandler = ActivatorUtilities
+            .CreateInstance<DefineAttributeCommandHandler>(scope.ServiceProvider);
 
         DefineAttributeResult attributeResult = await defineAttributeHandler.Handle(
             new DefineAttributeCommand(
@@ -92,11 +78,9 @@ public sealed class AddAttributeOptionIntegrationTests(
                 item => item.ProductTypeId == childBeforeOption.Id,
                 cancellationToken);
 
-        AddAttributeOptionCommandHandler addOptionHandler = new(
-            dbContext,
-            schemaCoordinator);
+        ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
-        AddAttributeOptionResult optionResult = await addOptionHandler.Handle(
+        AddAttributeOptionResult optionResult = await sender.Send(
             new AddAttributeOptionCommand(
                 rootResult.ProductTypeId,
                 attributeResult.AttributeDefinitionId,
