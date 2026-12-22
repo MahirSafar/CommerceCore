@@ -6,7 +6,6 @@ using CommerceCore.Domain.Catalog.ProductTypes;
 using CommerceCore.Domain.Catalog.ProductTypes.ValueObjects;
 using CommerceCore.Domain.Common.ValueObjects;
 using CommerceCore.Domain.Common.ValueObjects.Localization;
-using CommerceCore.Modules.Catalog.Application.Common.Abstractions.Persistence;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
 using CommerceCore.Platform.Contracts;
 using Microsoft.Extensions.DependencyInjection;
@@ -138,9 +137,8 @@ public sealed class StorefrontProductReaderTests(PostgreSqlFixture fixture)
         CancellationToken cancellationToken)
     {
         await using var scope = fixture.Services.CreateAsyncScope();
-        var reader = scope.ServiceProvider
-            .GetRequiredService<IStorefrontProductReader>();
-        var handler = new ListStorefrontProductsQueryHandler(reader);
+        var handler = ActivatorUtilities
+            .CreateInstance<ListStorefrontProductsQueryHandler>(scope.ServiceProvider);
 
         StorefrontProductPage result = await handler.Handle(
             query,

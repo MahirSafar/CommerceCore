@@ -1,6 +1,8 @@
 using CommerceCore.Application;
 using CommerceCore.Application.Catalog;
+using CommerceCore.Application.Catalog.Products.Commands.CreateProduct;
 using CommerceCore.Application.Common.Abstractions;
+using CommerceCore.Application.Common.Behaviors;
 using CommerceCore.Platform.Contracts;
 using CommerceCore.Platform.ControlPlane.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -216,6 +218,16 @@ public sealed class PostgreSqlFixture : IAsyncLifetime
         services.AddPersistence(ApplicationConnectionString);
 
         services.AddCatalogApplication();
+
+        // The same mediator setup as Program.cs in the API. A test that sends a
+        // command through ISender runs ValidationBehavior and the handler that
+        // the source generator registered.
+        services.AddMediator(options =>
+        {
+            options.Assemblies = [typeof(CreateProductCommand)];
+            options.ServiceLifetime = ServiceLifetime.Scoped;
+            options.PipelineBehaviors = [typeof(ValidationBehavior<,>)];
+        });
 
         Services = services.BuildServiceProvider();
     }

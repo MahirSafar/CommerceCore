@@ -13,6 +13,7 @@ using CommerceCore.Domain.Common.ValueObjects.Localization;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
 using CommerceCore.Persistence.Outbox;
 using CommerceCore.Platform.Contracts;
+using Mediator;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -26,7 +27,7 @@ public sealed class CreateProductIntegrationTests(
     PostgreSqlFixture fixture)
 {
     [Fact]
-    public async Task Handle_WithAssignableType_PersistsDraftAndProductCreatedOutboxRow()
+    public async Task Send_WithAssignableType_PersistsDraftAndProductCreatedOutboxRow()
     {
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
@@ -51,11 +52,9 @@ public sealed class CreateProductIntegrationTests(
             isAssignable: true,
             cancellationToken);
 
-        CreateProductCommandHandler handler = CreateHandler(
-            scope.ServiceProvider,
-            dbContext);
+        ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
-        CreateProductResult result = await handler.Handle(
+        CreateProductResult result = await sender.Send(
             CreateCommand(productTypeId),
             cancellationToken);
 
@@ -122,9 +121,8 @@ public sealed class CreateProductIntegrationTests(
             isAssignable: false,
             cancellationToken);
 
-        CreateProductCommandHandler handler = CreateHandler(
-            scope.ServiceProvider,
-            dbContext);
+        CreateProductCommandHandler handler = ActivatorUtilities
+            .CreateInstance<CreateProductCommandHandler>(scope.ServiceProvider);
 
         ProductDomainException exception = await Assert.ThrowsAsync<
             ProductDomainException>(() => handler.Handle(
@@ -139,16 +137,6 @@ public sealed class CreateProductIntegrationTests(
 
         Assert.False(await dbContext.Set<OutboxMessage>()
             .AnyAsync(cancellationToken));
-    }
-
-    private static CreateProductCommandHandler CreateHandler(
-        IServiceProvider serviceProvider,
-        CommerceCoreDbContext dbContext)
-    {
-        return new CreateProductCommandHandler(
-            dbContext,
-            serviceProvider.GetRequiredService<IClock>(),
-            serviceProvider.GetRequiredService<ITenantContext>());
     }
 
     private static CreateProductCommand CreateCommand(

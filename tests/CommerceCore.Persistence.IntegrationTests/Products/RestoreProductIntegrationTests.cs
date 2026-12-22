@@ -9,6 +9,7 @@ using CommerceCore.Domain.Common.ValueObjects;
 using CommerceCore.Domain.Common.ValueObjects.Localization;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
 using CommerceCore.Platform.Contracts;
+using Mediator;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace CommerceCore.Persistence.IntegrationTests.Products;
@@ -18,7 +19,7 @@ public sealed class RestoreProductIntegrationTests(
     PostgreSqlFixture fixture)
 {
     [Fact]
-    public async Task Handle_WhenProductIsArchived_RestoresItAndMakesItQueryable()
+    public async Task Send_WhenProductIsArchived_RestoresItAndMakesItQueryable()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
 
@@ -33,9 +34,9 @@ public sealed class RestoreProductIntegrationTests(
         CommerceCoreDbContext dbContext = scope.ServiceProvider
             .GetRequiredService<CommerceCoreDbContext>();
 
-        RestoreProductCommandHandler restoreHandler = new RestoreProductCommandHandler(dbContext);
+        ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
-        RestoreProductResult? result = await restoreHandler.Handle(
+        RestoreProductResult? result = await sender.Send(
             new RestoreProductCommand(productId),
             cancellationToken);
 
@@ -45,9 +46,7 @@ public sealed class RestoreProductIntegrationTests(
 
         dbContext.ChangeTracker.Clear();
 
-        GetProductByIdQueryHandler getHandler = new GetProductByIdQueryHandler(dbContext);
-
-        GetProductByIdResult? restoredProduct = await getHandler.Handle(
+        GetProductByIdResult? restoredProduct = await sender.Send(
             new GetProductByIdQuery(productId),
             cancellationToken);
 
