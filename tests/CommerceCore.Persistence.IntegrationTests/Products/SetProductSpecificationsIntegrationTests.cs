@@ -4,11 +4,10 @@ using CommerceCore.Domain.Catalog.Products;
 using CommerceCore.Domain.Catalog.Products.Enums;
 using CommerceCore.Domain.Catalog.Products.ValueObjects;
 using CommerceCore.Domain.Catalog.ProductTypes.Enums;
-using CommerceCore.Domain.Catalog.ProductTypes.Schema;
 using CommerceCore.Domain.Catalog.ProductTypes.ValueObjects;
-using CommerceCore.Modules.Catalog.Application.Common.Abstractions.Persistence;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
 using FluentValidation;
+using Mediator;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -34,7 +33,7 @@ public sealed class SetProductSpecificationsIntegrationTests(
         MeasurementUnitFamily: "mass");
 
     [Fact]
-    public async Task Handle_WithValidSpecifications_PersistsJsonbAndSchemaVersion()
+    public async Task Send_WithValidSpecifications_PersistsJsonbAndSchemaVersion()
     {
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
@@ -57,24 +56,13 @@ public sealed class SetProductSpecificationsIntegrationTests(
             productType.Id,
             cancellationToken);
 
-        IProductTypeEffectiveSchemaReader schemaReader =
-            scope.ServiceProvider.GetRequiredService<
-                IProductTypeEffectiveSchemaReader>();
-
-        ICatalogSchemaValidator schemaValidator =
-            scope.ServiceProvider.GetRequiredService<
-                ICatalogSchemaValidator>();
-
-        SetProductSpecificationsCommandHandler handler = new(
-            dbContext,
-            schemaReader,
-            schemaValidator);
+        ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
         AttributeValueBag specifications = AttributeValueBag.Empty.With(
             AttributeKey.Create("ram_gb"),
             AttributeValue.Integer.Create(16));
 
-        SetProductSpecificationsResult result = await handler.Handle(
+        SetProductSpecificationsResult result = await sender.Send(
             new SetProductSpecificationsCommand(
                 productId.Value,
                 specifications),
@@ -131,18 +119,8 @@ public sealed class SetProductSpecificationsIntegrationTests(
             productType.Id,
             cancellationToken);
 
-        IProductTypeEffectiveSchemaReader schemaReader =
-            scope.ServiceProvider.GetRequiredService<
-                IProductTypeEffectiveSchemaReader>();
-
-        ICatalogSchemaValidator schemaValidator =
-            scope.ServiceProvider.GetRequiredService<
-                ICatalogSchemaValidator>();
-
-        SetProductSpecificationsCommandHandler handler = new(
-            dbContext,
-            schemaReader,
-            schemaValidator);
+        SetProductSpecificationsCommandHandler handler = ActivatorUtilities
+            .CreateInstance<SetProductSpecificationsCommandHandler>(scope.ServiceProvider);
 
         ProductSpecificationsInput specifications = new(
             new Dictionary<AttributeKey, ProductSpecificationInputValue>
@@ -208,18 +186,8 @@ public sealed class SetProductSpecificationsIntegrationTests(
             productType.Id,
             cancellationToken);
 
-        IProductTypeEffectiveSchemaReader schemaReader =
-            scope.ServiceProvider.GetRequiredService<
-                IProductTypeEffectiveSchemaReader>();
-
-        ICatalogSchemaValidator schemaValidator =
-            scope.ServiceProvider.GetRequiredService<
-                ICatalogSchemaValidator>();
-
-        SetProductSpecificationsCommandHandler handler = new(
-            dbContext,
-            schemaReader,
-            schemaValidator);
+        SetProductSpecificationsCommandHandler handler = ActivatorUtilities
+            .CreateInstance<SetProductSpecificationsCommandHandler>(scope.ServiceProvider);
 
         ProductSpecificationsInput specifications = new(
             new Dictionary<AttributeKey, ProductSpecificationInputValue>
@@ -276,18 +244,8 @@ public sealed class SetProductSpecificationsIntegrationTests(
             productType.Id,
             cancellationToken);
 
-        IProductTypeEffectiveSchemaReader schemaReader =
-            scope.ServiceProvider.GetRequiredService<
-                IProductTypeEffectiveSchemaReader>();
-
-        ICatalogSchemaValidator schemaValidator =
-            scope.ServiceProvider.GetRequiredService<
-                ICatalogSchemaValidator>();
-
-        SetProductSpecificationsCommandHandler handler = new(
-            dbContext,
-            schemaReader,
-            schemaValidator);
+        SetProductSpecificationsCommandHandler handler = ActivatorUtilities
+            .CreateInstance<SetProductSpecificationsCommandHandler>(scope.ServiceProvider);
 
         ValidationException exception = await Assert.ThrowsAsync<
             ValidationException>(() => handler.Handle(

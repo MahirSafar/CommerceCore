@@ -9,11 +9,10 @@ using CommerceCore.Domain.Catalog.Products.Enums;
 using CommerceCore.Domain.Catalog.Products.Exceptions;
 using CommerceCore.Domain.Catalog.Products.ValueObjects;
 using CommerceCore.Domain.Catalog.ProductTypes.Enums;
-using CommerceCore.Domain.Catalog.ProductTypes.Schema;
 using CommerceCore.Domain.Catalog.ProductTypes.ValueObjects;
-using CommerceCore.Modules.Catalog.Application.Common.Abstractions.Persistence;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
 using FluentValidation;
+using Mediator;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -31,7 +30,7 @@ public sealed class AddProductVariantIntegrationTests(
         OptionCodes: ["space-black", "silver"]);
 
     [Fact]
-    public async Task Handle_WithValidVariantOptions_PersistsVariant()
+    public async Task Send_WithValidVariantOptions_PersistsVariant()
     {
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
@@ -48,11 +47,9 @@ public sealed class AddProductVariantIntegrationTests(
             scope.ServiceProvider,
             cancellationToken);
 
-        AddProductVariantCommandHandler handler = CreateHandler(
-            scope.ServiceProvider,
-            dbContext);
+        ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
-        AddProductVariantResult result = await handler.Handle(
+        AddProductVariantResult result = await sender.Send(
             new AddProductVariantCommand(
                 productId.Value,
                 $"laptop-black-{Guid.NewGuid():N}",
@@ -102,9 +99,8 @@ public sealed class AddProductVariantIntegrationTests(
             scope.ServiceProvider,
             cancellationToken);
 
-        AddProductVariantCommandHandler handler = CreateHandler(
-            scope.ServiceProvider,
-            dbContext);
+        AddProductVariantCommandHandler handler = ActivatorUtilities
+            .CreateInstance<AddProductVariantCommandHandler>(scope.ServiceProvider);
 
         ValidationException exception = await Assert.ThrowsAsync<
             ValidationException>(() => handler.Handle(
@@ -134,7 +130,7 @@ public sealed class AddProductVariantIntegrationTests(
     }
 
     [Fact]
-    public async Task Handle_WithAnotherVariant_MakesItTheOnlyDefaultVariant()
+    public async Task Send_WithAnotherVariant_MakesItTheOnlyDefaultVariant()
     {
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
@@ -151,9 +147,8 @@ public sealed class AddProductVariantIntegrationTests(
             scope.ServiceProvider,
             cancellationToken);
 
-        AddProductVariantCommandHandler addHandler = CreateHandler(
-            scope.ServiceProvider,
-            dbContext);
+        AddProductVariantCommandHandler addHandler = ActivatorUtilities
+            .CreateInstance<AddProductVariantCommandHandler>(scope.ServiceProvider);
 
         AddProductVariantResult first = await addHandler.Handle(
             new AddProductVariantCommand(
@@ -175,12 +170,13 @@ public sealed class AddProductVariantIntegrationTests(
                 IsDefault: false),
             cancellationToken);
 
-        SetProductDefaultVariantResult? result =
-            await CreateSetDefaultHandler(dbContext).Handle(
-                new SetProductDefaultVariantCommand(
-                    productId.Value,
-                    second.ProductVariantId),
-                cancellationToken);
+        ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
+
+        SetProductDefaultVariantResult? result = await sender.Send(
+            new SetProductDefaultVariantCommand(
+                productId.Value,
+                second.ProductVariantId),
+            cancellationToken);
 
         Assert.NotNull(result);
         Assert.True(result.DefaultChanged);
@@ -207,7 +203,7 @@ public sealed class AddProductVariantIntegrationTests(
     }
 
     [Fact]
-    public async Task Handle_ReturnsProductVariants_WithDefaultVariantFirst()
+    public async Task Send_ReturnsProductVariants_WithDefaultVariantFirst()
     {
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
@@ -217,16 +213,12 @@ public sealed class AddProductVariantIntegrationTests(
         await using AsyncServiceScope scope =
             fixture.Services.CreateAsyncScope();
 
-        CommerceCoreDbContext dbContext = scope.ServiceProvider
-            .GetRequiredService<CommerceCoreDbContext>();
-
         ProductId productId = await SeedProductAsync(
             scope.ServiceProvider,
             cancellationToken);
 
-        AddProductVariantCommandHandler addHandler = CreateHandler(
-            scope.ServiceProvider,
-            dbContext);
+        AddProductVariantCommandHandler addHandler = ActivatorUtilities
+            .CreateInstance<AddProductVariantCommandHandler>(scope.ServiceProvider);
 
         AddProductVariantResult defaultVariant =
             await addHandler.Handle(
@@ -250,8 +242,9 @@ public sealed class AddProductVariantIntegrationTests(
                     IsDefault: false),
                 cancellationToken);
 
-        GetProductVariantsResult? result = await CreateListHandler(
-            dbContext).Handle(
+        ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
+
+        GetProductVariantsResult? result = await sender.Send(
             new GetProductVariantsQuery(productId.Value),
             cancellationToken);
 
@@ -274,7 +267,7 @@ public sealed class AddProductVariantIntegrationTests(
     }
 
     [Fact]
-    public async Task Handle_WithValidDraftVariant_ActivatesAndPersistsStatus()
+    public async Task Send_WithValidDraftVariant_ActivatesAndPersistsStatus()
     {
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
@@ -291,9 +284,10 @@ public sealed class AddProductVariantIntegrationTests(
             scope.ServiceProvider,
             cancellationToken);
 
-        AddProductVariantResult added = await CreateHandler(
-            scope.ServiceProvider,
-            dbContext).Handle(
+        AddProductVariantCommandHandler addHandler = ActivatorUtilities
+            .CreateInstance<AddProductVariantCommandHandler>(scope.ServiceProvider);
+
+        AddProductVariantResult added = await addHandler.Handle(
             new AddProductVariantCommand(
                 productId.Value,
                 $"laptop-black-{Guid.NewGuid():N}",
@@ -303,9 +297,9 @@ public sealed class AddProductVariantIntegrationTests(
                 IsDefault: true),
             cancellationToken);
 
-        ActivateProductVariantResult? result = await CreateActivateHandler(
-            scope.ServiceProvider,
-            dbContext).Handle(
+        ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
+
+        ActivateProductVariantResult? result = await sender.Send(
             new ActivateProductVariantCommand(
                 productId.Value,
                 added.ProductVariantId),
@@ -329,7 +323,7 @@ public sealed class AddProductVariantIntegrationTests(
     }
 
     [Fact]
-    public async Task Handle_WhenParentIsNotActive_DeactivatesActiveVariant()
+    public async Task Send_WhenParentIsNotActive_DeactivatesActiveVariant()
     {
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
@@ -346,9 +340,10 @@ public sealed class AddProductVariantIntegrationTests(
             scope.ServiceProvider,
             cancellationToken);
 
-        AddProductVariantResult added = await CreateHandler(
-            scope.ServiceProvider,
-            dbContext).Handle(
+        AddProductVariantCommandHandler addHandler = ActivatorUtilities
+            .CreateInstance<AddProductVariantCommandHandler>(scope.ServiceProvider);
+
+        AddProductVariantResult added = await addHandler.Handle(
             new AddProductVariantCommand(
                 productId.Value,
                 $"laptop-black-{Guid.NewGuid():N}",
@@ -358,20 +353,22 @@ public sealed class AddProductVariantIntegrationTests(
                 IsDefault: true),
             cancellationToken);
 
-        await CreateActivateHandler(
-            scope.ServiceProvider,
-            dbContext).Handle(
+        ActivateProductVariantCommandHandler activateHandler = ActivatorUtilities
+            .CreateInstance<ActivateProductVariantCommandHandler>(scope.ServiceProvider);
+
+        await activateHandler.Handle(
             new ActivateProductVariantCommand(
                 productId.Value,
                 added.ProductVariantId),
             cancellationToken);
 
-        DeactivateProductVariantResult? result =
-            await CreateDeactivateHandler(dbContext).Handle(
-                new DeactivateProductVariantCommand(
-                    productId.Value,
-                    added.ProductVariantId),
-                cancellationToken);
+        ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
+
+        DeactivateProductVariantResult? result = await sender.Send(
+            new DeactivateProductVariantCommand(
+                productId.Value,
+                added.ProductVariantId),
+            cancellationToken);
 
         Assert.NotNull(result);
         Assert.True(result.Deactivated);
@@ -409,9 +406,10 @@ public sealed class AddProductVariantIntegrationTests(
             scope.ServiceProvider,
             cancellationToken);
 
-        AddProductVariantResult added = await CreateHandler(
-            scope.ServiceProvider,
-            dbContext).Handle(
+        AddProductVariantCommandHandler addHandler = ActivatorUtilities
+            .CreateInstance<AddProductVariantCommandHandler>(scope.ServiceProvider);
+
+        AddProductVariantResult added = await addHandler.Handle(
             new AddProductVariantCommand(
                 productId.Value,
                 $"laptop-black-{Guid.NewGuid():N}",
@@ -421,9 +419,10 @@ public sealed class AddProductVariantIntegrationTests(
                 IsDefault: true),
             cancellationToken);
 
-        await CreateActivateHandler(
-            scope.ServiceProvider,
-            dbContext).Handle(
+        ActivateProductVariantCommandHandler activateHandler = ActivatorUtilities
+            .CreateInstance<ActivateProductVariantCommandHandler>(scope.ServiceProvider);
+
+        await activateHandler.Handle(
             new ActivateProductVariantCommand(
                 productId.Value,
                 added.ProductVariantId),
@@ -441,9 +440,12 @@ public sealed class AddProductVariantIntegrationTests(
 
         await dbContext.SaveChangesAsync(cancellationToken);
 
+        DeactivateProductVariantCommandHandler deactivateHandler = ActivatorUtilities
+            .CreateInstance<DeactivateProductVariantCommandHandler>(scope.ServiceProvider);
+
         ProductDomainException exception = await Assert.ThrowsAsync<
             ProductDomainException>(() =>
-                CreateDeactivateHandler(dbContext).Handle(
+                deactivateHandler.Handle(
                     new DeactivateProductVariantCommand(
                         productId.Value,
                         added.ProductVariantId),
@@ -466,39 +468,6 @@ public sealed class AddProductVariantIntegrationTests(
             ProductVariantStatus.Active,
             Assert.Single(persistedProduct.Variants).Status);
     }
-
-    private static AddProductVariantCommandHandler CreateHandler(
-        IServiceProvider services,
-        CommerceCoreDbContext dbContext) =>
-        new(
-            dbContext,
-            services.GetRequiredService<
-                IProductTypeEffectiveSchemaReader>(),
-            services.GetRequiredService<ICatalogSchemaValidator>());
-
-    private static ActivateProductVariantCommandHandler
-    CreateActivateHandler(
-        IServiceProvider services,
-        CommerceCoreDbContext dbContext) =>
-    new(
-        dbContext,
-        services.GetRequiredService<
-            IProductTypeEffectiveSchemaReader>(),
-        services.GetRequiredService<ICatalogSchemaValidator>());
-
-    private static DeactivateProductVariantCommandHandler
-        CreateDeactivateHandler(
-            CommerceCoreDbContext dbContext) =>
-        new(dbContext);
-
-    private static SetProductDefaultVariantCommandHandler
-    CreateSetDefaultHandler(
-        CommerceCoreDbContext dbContext) =>
-    new(dbContext);
-
-    private static GetProductVariantsQueryHandler CreateListHandler(
-        CommerceCoreDbContext dbContext) =>
-        new(dbContext);
 
     private static async Task<ProductId> SeedProductAsync(
         IServiceProvider services,
