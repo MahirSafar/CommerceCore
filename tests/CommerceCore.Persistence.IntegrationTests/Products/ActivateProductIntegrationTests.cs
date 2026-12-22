@@ -3,6 +3,7 @@ using CommerceCore.Domain.Catalog.Attributes.ValueObjects;
 using CommerceCore.Domain.Catalog.Products;
 using CommerceCore.Domain.Catalog.Products.Enums;
 using CommerceCore.Domain.Catalog.Products.ValueObjects;
+using CommerceCore.Domain.Catalog.ProductTypes.Enums;
 using CommerceCore.Domain.Catalog.ProductTypes.Schema;
 using CommerceCore.Domain.Catalog.ProductTypes.ValueObjects;
 using CommerceCore.Domain.Common.ValueObjects;
@@ -20,6 +21,14 @@ namespace CommerceCore.Persistence.IntegrationTests.Products;
 public sealed class ActivateProductIntegrationTests(
     PostgreSqlFixture fixture)
 {
+    private static readonly AttributeSpec RamGbAttribute = new(
+        "ram_gb",
+        AttributeDataType.Integer,
+        AttributeScope.ProductSpecification,
+        IsRequired: true,
+        MinimumValue: 4,
+        MaximumValue: 256);
+
     [Fact]
     public async Task Handle_WithValidSpecifications_ActivatesAndRefreshesSchemaVersion()
     {
@@ -36,9 +45,16 @@ public sealed class ActivateProductIntegrationTests(
         CommerceCoreDbContext dbContext = scope.ServiceProvider
             .GetRequiredService<CommerceCoreDbContext>();
 
+        CatalogSeed seed = new(scope.ServiceProvider);
+
+        SeededProductType productType = await seed.SeedProductTypeAsync(
+            cancellationToken,
+            RamGbAttribute);
+
         Product product = await SeedProductAsync(
             dbContext,
             tenantId,
+            productType.Id,
             hasRamSpecification: true,
             cancellationToken);
 
@@ -62,7 +78,9 @@ public sealed class ActivateProductIntegrationTests(
                 cancellationToken);
 
         Assert.Equal(ProductStatus.Active, persistedProduct.Status);
-        Assert.Equal(42, persistedProduct.ValidatedAgainstVersion);
+        Assert.Equal(
+            productType.EffectiveSchemaVersion,
+            persistedProduct.ValidatedAgainstVersion);
     }
 
     [Fact]
@@ -81,9 +99,16 @@ public sealed class ActivateProductIntegrationTests(
         CommerceCoreDbContext dbContext = scope.ServiceProvider
             .GetRequiredService<CommerceCoreDbContext>();
 
+        CatalogSeed seed = new(scope.ServiceProvider);
+
+        SeededProductType productType = await seed.SeedProductTypeAsync(
+            cancellationToken,
+            RamGbAttribute);
+
         Product product = await SeedProductAsync(
             dbContext,
             tenantId,
+            productType.Id,
             hasRamSpecification: false,
             cancellationToken);
 
@@ -126,75 +151,10 @@ public sealed class ActivateProductIntegrationTests(
     private static async Task<Product> SeedProductAsync(
         CommerceCoreDbContext dbContext,
         TenantId tenantId,
+        ProductTypeId productTypeId,
         bool hasRamSpecification,
         CancellationToken cancellationToken)
     {
-        Guid productTypeId = Guid.NewGuid();
-
-        string productTypeCode = $"activation_test_{Guid.NewGuid():N}";
-
-        string schemaJson =
-            """
-            {
-              "attributes": [
-                {
-                  "id": "00000000-0000-0000-0000-000000000001",
-                  "key": "ram_gb",
-                  "scope": "ProductSpecification",
-                  "options": [],
-                  "dataType": "Integer",
-                  "isRequired": true,
-                  "displayOrder": 0,
-                  "isDeprecated": false,
-                  "maximumValue": 256,
-                  "minimumValue": 4,
-                  "maximumLength": null,
-                  "minimumLength": null,
-                  "enforcementStatus": "Enforced",
-                  "measurementUnitFamily": null
-                }
-              ]
-            }
-            """;
-
-        await dbContext.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            INSERT INTO catalog.product_types (
-                id,
-                tenant_id,
-                code,
-                is_assignable,
-                own_schema_version,
-                created_at_utc,
-                created_by)
-            VALUES (
-                {productTypeId},
-                {tenantId.Value},
-                {productTypeCode},
-                TRUE,
-                0,
-                CURRENT_TIMESTAMP,
-                'integration-test');
-            """,
-            cancellationToken);
-
-        await dbContext.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            INSERT INTO catalog.product_type_effective_schema (
-                product_type_id,
-                tenant_id,
-                effective_schema_version,
-                schema,
-                updated_at_utc)
-            VALUES (
-                {productTypeId},
-                {tenantId.Value},
-                42,
-                CAST({schemaJson} AS jsonb),
-                CURRENT_TIMESTAMP);
-            """,
-            cancellationToken);
-
         LanguageCode language = LanguageCode.Create("en");
 
         LocalizedText name = LocalizedText.Create(
@@ -209,12 +169,13 @@ public sealed class ActivateProductIntegrationTests(
             tenantId,
             name,
             Money.Create(100m, "USD"),
-            ProductTypeId.From(productTypeId),
+            productTypeId,
             new DateTimeOffset(
                 2026, 8, 22, 10, 0, 0, TimeSpan.Zero));
 
         if (hasRamSpecification)
         {
+            // Older than the seeded schema, which took at least three revisions.
             product.ApplyValidatedSpecifications(
                 AttributeValueBag.Empty.With(
                     AttributeKey.Create("ram_gb"),

@@ -5,6 +5,7 @@ using CommerceCore.Application.Catalog.ProductTypes.Commands.DefineAttribute;
 using CommerceCore.Domain.Catalog.Products.ValueObjects;
 using CommerceCore.Domain.Catalog.ProductTypes;
 using CommerceCore.Domain.Catalog.ProductTypes.Enums;
+using CommerceCore.Domain.Catalog.ProductTypes.Schema;
 using CommerceCore.Domain.Catalog.ProductTypes.ValueObjects;
 using CommerceCore.Modules.Catalog.Application.Common.Abstractions.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -139,4 +140,85 @@ internal sealed class CatalogSeed(IServiceProvider services)
 
         return ProductId.From(result.ProductId);
     }
+
+    // Creates a root product type with these attributes, in order, and returns
+    // the effective schema version that the coordinator compiled for it.
+    public async Task<SeededProductType> SeedProductTypeAsync(
+        CancellationToken cancellationToken,
+        params AttributeSpec[] attributes)
+    {
+        ProductTypeId productTypeId = await CreateProductTypeAsync(
+            $"seeded_{Guid.NewGuid():N}",
+            parentId: null,
+            cancellationToken);
+
+        for (int index = 0; index < attributes.Length; index++)
+        {
+            AttributeSpec attribute = attributes[index];
+
+            AttributeDefinitionId attributeDefinitionId = await DefineAttributeAsync(
+                productTypeId,
+                attribute.Key,
+                attribute.DataType,
+                attribute.Scope,
+                displayOrder: index,
+                cancellationToken,
+                attribute.IsRequired,
+                attribute.MinimumValue,
+                attribute.MaximumValue,
+                measurementUnitFamily: attribute.MeasurementUnitFamily);
+
+            IReadOnlyList<string> optionCodes = attribute.OptionCodes ?? [];
+
+            for (int optionIndex = 0; optionIndex < optionCodes.Count; optionIndex++)
+            {
+                await AddAttributeOptionAsync(
+                    productTypeId,
+                    attributeDefinitionId,
+                    optionCodes[optionIndex],
+                    displayOrder: optionIndex,
+                    cancellationToken);
+            }
+
+            // A required attribute starts as Draft, and the schema validator only
+            // rejects a missing value once the attribute is Enforced.
+            if (attribute.IsRequired)
+            {
+                await ChangeSchemaAsync(
+                    productTypeId,
+                    productType =>
+                    {
+                        productType.BeginAttributeBackfilling(attributeDefinitionId);
+                        productType.EnforceAttribute(
+                            attributeDefinitionId,
+                            allExistingProductsComply: true);
+                    },
+                    cancellationToken);
+            }
+        }
+
+        EffectiveProductTypeSchema schema = await services
+            .GetRequiredService<IProductTypeEffectiveSchemaReader>()
+            .GetAsync(productTypeId, cancellationToken)
+            ?? throw new InvalidOperationException(
+                $"Product type '{productTypeId.Value}' has no effective schema.");
+
+        return new SeededProductType(
+            productTypeId,
+            schema.EffectiveSchemaVersion);
+    }
 }
+
+internal sealed record AttributeSpec(
+    string Key,
+    AttributeDataType DataType,
+    AttributeScope Scope,
+    bool IsRequired = false,
+    decimal? MinimumValue = null,
+    decimal? MaximumValue = null,
+    string? MeasurementUnitFamily = null,
+    IReadOnlyList<string>? OptionCodes = null);
+
+internal sealed record SeededProductType(
+    ProductTypeId Id,
+    long EffectiveSchemaVersion);
