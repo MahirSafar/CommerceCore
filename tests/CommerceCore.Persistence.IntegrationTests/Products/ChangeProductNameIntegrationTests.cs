@@ -6,6 +6,7 @@ using CommerceCore.Domain.Common.ValueObjects;
 using CommerceCore.Domain.Common.ValueObjects.Localization;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
 using CommerceCore.Platform.Contracts;
+using Mediator;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -16,7 +17,7 @@ public sealed class ChangeProductNameIntegrationTests(
     PostgreSqlFixture fixture)
 {
     [Fact]
-    public async Task Handle_WhenNameChanges_UpdatesJsonbNameAndAuditFields()
+    public async Task Send_WhenNameChanges_UpdatesJsonbNameAndAuditFields()
     {
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
@@ -43,9 +44,9 @@ public sealed class ChangeProductNameIntegrationTests(
         dbContext.Products.Add(product);
         await dbContext.SaveChangesAsync(cancellationToken);
 
-        ChangeProductNameCommandHandler handler = new(dbContext);
+        ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
-        ChangeProductNameResult? result = await handler.Handle(
+        ChangeProductNameResult? result = await sender.Send(
             new ChangeProductNameCommand(
                 product.Id.Value,
                 "az",
@@ -76,7 +77,7 @@ public sealed class ChangeProductNameIntegrationTests(
         Assert.Equal(
             "New product name",
             persistedProduct.Name.Get(LanguageCode.Create("en")));
-        Assert.NotNull(persistedProduct.UpdatedAtUtc);
+        Assert.Equal(PostgreSqlFixture.FixedNow, persistedProduct.UpdatedAtUtc);
         Assert.Equal("integration-test", persistedProduct.UpdatedBy);
     }
 

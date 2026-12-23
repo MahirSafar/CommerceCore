@@ -39,7 +39,8 @@ public sealed class GetProductByIdIntegrationTests(PostgreSqlFixture fixture)
         dbContext.Products.Add(product);
         await dbContext.SaveChangesAsync(cancellationToken);
 
-        var handler = new GetProductByIdQueryHandler(dbContext);
+        var handler = ActivatorUtilities
+            .CreateInstance<GetProductByIdQueryHandler>(scope.ServiceProvider);
 
         var result = await handler.Handle(
             new GetProductByIdQuery(product.Id.Value),
@@ -86,7 +87,8 @@ public sealed class GetProductByIdIntegrationTests(PostgreSqlFixture fixture)
         dbContext.Products.Add(product);
         await dbContext.SaveChangesAsync(cancellationToken);
 
-        var handler = new GetProductByIdQueryHandler(dbContext);
+        var handler = ActivatorUtilities
+            .CreateInstance<GetProductByIdQueryHandler>(scope.ServiceProvider);
 
         var result = await handler.Handle(
             new GetProductByIdQuery(product.Id.Value),

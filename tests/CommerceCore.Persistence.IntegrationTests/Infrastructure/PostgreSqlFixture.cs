@@ -1,6 +1,8 @@
 using CommerceCore.Application;
 using CommerceCore.Application.Catalog;
+using CommerceCore.Application.Catalog.Products.Commands.CreateProduct;
 using CommerceCore.Application.Common.Abstractions;
+using CommerceCore.Application.Common.Behaviors;
 using CommerceCore.Platform.Contracts;
 using CommerceCore.Platform.ControlPlane.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -13,6 +15,11 @@ namespace CommerceCore.Persistence.IntegrationTests.Infrastructure;
 public sealed class PostgreSqlFixture : IAsyncLifetime
 {
     private const string AppRolePassword = "TestAppPassword123!";
+
+    // TestClock returns this instant. Tests compare audit timestamps with it,
+    // which shows that the auditing interceptor stamps the time from IClock.
+    public static readonly DateTimeOffset FixedNow =
+        new(2026, 8, 15, 15, 0, 0, TimeSpan.Zero);
 
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18.6")
         .WithDatabase("commercecore_integration")
@@ -212,6 +219,16 @@ public sealed class PostgreSqlFixture : IAsyncLifetime
 
         services.AddCatalogApplication();
 
+        // The same mediator setup as Program.cs in the API. A test that sends a
+        // command through ISender runs ValidationBehavior and the handler that
+        // the source generator registered.
+        services.AddMediator(options =>
+        {
+            options.Assemblies = [typeof(CreateProductCommand)];
+            options.ServiceLifetime = ServiceLifetime.Scoped;
+            options.PipelineBehaviors = [typeof(ValidationBehavior<,>)];
+        });
+
         Services = services.BuildServiceProvider();
     }
 
@@ -225,8 +242,7 @@ public sealed class PostgreSqlFixture : IAsyncLifetime
 
     private sealed class TestClock : IClock
     {
-        public DateTimeOffset UtcNow =>
-            new(2026, 8, 15, 15, 0, 0, TimeSpan.Zero);
+        public DateTimeOffset UtcNow => FixedNow;
     }
 
     private sealed class TestCurrentUser : ICurrentUser

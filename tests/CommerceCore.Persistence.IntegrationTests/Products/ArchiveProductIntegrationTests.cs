@@ -10,6 +10,7 @@ using CommerceCore.Domain.Common.ValueObjects.Localization;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
 using CommerceCore.Persistence.Outbox;
 using CommerceCore.Platform.Contracts;
+using Mediator;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -23,7 +24,7 @@ public sealed class ArchiveProductIntegrationTests(
     PostgreSqlFixture fixture)
 {
     [Fact]
-    public async Task Handle_WhenProductExists_ArchivesAndWritesProductArchivedOutboxRow()
+    public async Task Send_WhenProductExists_ArchivesAndWritesProductArchivedOutboxRow()
     {
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
@@ -50,11 +51,9 @@ public sealed class ArchiveProductIntegrationTests(
 
         dbContext.ChangeTracker.Clear();
 
-        ArchiveProductCommandHandler handler = CreateHandler(
-            scope.ServiceProvider,
-            dbContext);
+        ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
-        ArchiveProductResult? result = await handler.Handle(
+        ArchiveProductResult? result = await sender.Send(
             new ArchiveProductCommand(seeded.Id.Value),
             cancellationToken);
 
@@ -147,9 +146,8 @@ public sealed class ArchiveProductIntegrationTests(
 
         dbContext.ChangeTracker.Clear();
 
-        ArchiveProductCommandHandler handler = CreateHandler(
-            scope.ServiceProvider,
-            dbContext);
+        ArchiveProductCommandHandler handler = ActivatorUtilities
+            .CreateInstance<ArchiveProductCommandHandler>(scope.ServiceProvider);
 
         ArchiveProductResult? result = await handler.Handle(
             new ArchiveProductCommand(seeded.Id.Value),
@@ -177,16 +175,6 @@ public sealed class ArchiveProductIntegrationTests(
             type => Assert.Equal(
                 typeof(ProductArchivedDomainEvent).FullName,
                 type));
-    }
-
-    private static ArchiveProductCommandHandler CreateHandler(
-        IServiceProvider serviceProvider,
-        CommerceCoreDbContext dbContext)
-    {
-        return new ArchiveProductCommandHandler(
-            dbContext,
-            serviceProvider.GetRequiredService<IClock>(),
-            serviceProvider.GetRequiredService<ICurrentUser>());
     }
 
     private static async Task<Product> SeedProductAsync(

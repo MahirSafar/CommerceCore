@@ -8,6 +8,7 @@ using CommerceCore.Domain.Common.ValueObjects;
 using CommerceCore.Domain.Common.ValueObjects.Localization;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
 using CommerceCore.Platform.Contracts;
+using Mediator;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace CommerceCore.Persistence.IntegrationTests.Products;
@@ -17,7 +18,7 @@ public sealed class GetProductVariantByIdIntegrationTests(
     PostgreSqlFixture fixture)
 {
     [Fact]
-    public async Task Handle_WhenVariantExists_ReturnsItsReadModel()
+    public async Task Send_WhenVariantExists_ReturnsItsReadModel()
     {
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
@@ -52,9 +53,9 @@ public sealed class GetProductVariantByIdIntegrationTests(
 
         await dbContext.SaveChangesAsync(cancellationToken);
 
-        GetProductVariantByIdQueryHandler handler = new(dbContext);
+        ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
-        GetProductVariantByIdResult? result = await handler.Handle(
+        GetProductVariantByIdResult? result = await sender.Send(
             new GetProductVariantByIdQuery(
                 product.Id.Value,
                 variant.Id.Value),
@@ -105,7 +106,8 @@ public sealed class GetProductVariantByIdIntegrationTests(
         dbContext.Products.Add(product);
         await dbContext.SaveChangesAsync(cancellationToken);
 
-        GetProductVariantByIdQueryHandler handler = new(dbContext);
+        GetProductVariantByIdQueryHandler handler = ActivatorUtilities
+            .CreateInstance<GetProductVariantByIdQueryHandler>(scope.ServiceProvider);
 
         GetProductVariantByIdResult? result = await handler.Handle(
             new GetProductVariantByIdQuery(

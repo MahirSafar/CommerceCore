@@ -2,9 +2,7 @@ using CommerceCore.Application.Catalog.ProductTypes.Commands.CreateProductType;
 using CommerceCore.Application.Catalog.ProductTypes.Commands.DefineAttribute;
 using CommerceCore.Domain.Catalog.ProductTypes.Enums;
 using CommerceCore.Domain.Catalog.ProductTypes.Exceptions;
-using CommerceCore.Modules.Catalog.Application.Common.Abstractions.Persistence;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
-using CommerceCore.Platform.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace CommerceCore.Persistence.IntegrationTests.ProductTypes;
@@ -22,27 +20,11 @@ public sealed class AttributeKeyHierarchyIntegrationTests(
 
         await using AsyncServiceScope scope = fixture.Services.CreateAsyncScope();
 
-        CommerceCoreDbContext dbContext = scope.ServiceProvider
-            .GetRequiredService<CommerceCoreDbContext>();
+        CreateProductTypeCommandHandler createHandler = ActivatorUtilities
+            .CreateInstance<CreateProductTypeCommandHandler>(scope.ServiceProvider);
 
-        IProductTypeSchemaCoordinator schemaCoordinator = scope.ServiceProvider
-            .GetRequiredService<IProductTypeSchemaCoordinator>();
-
-        IAttributeDefinitionRegistry attributeDefinitionRegistry = scope.ServiceProvider
-            .GetRequiredService<IAttributeDefinitionRegistry>();
-
-        ITenantContext tenantContext = scope.ServiceProvider
-            .GetRequiredService<ITenantContext>();
-
-        CreateProductTypeCommandHandler createHandler = new(
-            dbContext,
-            schemaCoordinator,
-            tenantContext);
-
-        DefineAttributeCommandHandler defineHandler = new(
-            dbContext,
-            schemaCoordinator,
-            attributeDefinitionRegistry);
+        DefineAttributeCommandHandler defineHandler = ActivatorUtilities
+            .CreateInstance<DefineAttributeCommandHandler>(scope.ServiceProvider);
 
         (Guid rootId, Guid childId) = await CreateHierarchyAsync(
             createHandler,
@@ -72,27 +54,11 @@ public sealed class AttributeKeyHierarchyIntegrationTests(
 
         await using AsyncServiceScope scope = fixture.Services.CreateAsyncScope();
 
-        CommerceCoreDbContext dbContext = scope.ServiceProvider
-            .GetRequiredService<CommerceCoreDbContext>();
+        CreateProductTypeCommandHandler createHandler = ActivatorUtilities
+            .CreateInstance<CreateProductTypeCommandHandler>(scope.ServiceProvider);
 
-        IProductTypeSchemaCoordinator schemaCoordinator = scope.ServiceProvider
-            .GetRequiredService<IProductTypeSchemaCoordinator>();
-
-        IAttributeDefinitionRegistry attributeDefinitionRegistry = scope.ServiceProvider
-            .GetRequiredService<IAttributeDefinitionRegistry>();
-
-        ITenantContext tenantContext = scope.ServiceProvider
-            .GetRequiredService<ITenantContext>();
-
-        CreateProductTypeCommandHandler createHandler = new(
-            dbContext,
-            schemaCoordinator,
-            tenantContext);
-
-        DefineAttributeCommandHandler defineHandler = new(
-            dbContext,
-            schemaCoordinator,
-            attributeDefinitionRegistry);
+        DefineAttributeCommandHandler defineHandler = ActivatorUtilities
+            .CreateInstance<DefineAttributeCommandHandler>(scope.ServiceProvider);
 
         (Guid rootId, Guid childId) = await CreateHierarchyAsync(
             createHandler,

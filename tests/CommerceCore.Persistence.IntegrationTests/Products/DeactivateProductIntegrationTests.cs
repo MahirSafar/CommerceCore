@@ -12,6 +12,7 @@ using CommerceCore.Domain.Common.ValueObjects.Localization;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
 using CommerceCore.Persistence.Outbox;
 using CommerceCore.Platform.Contracts;
+using Mediator;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -25,7 +26,7 @@ public sealed class DeactivateProductIntegrationTests(
     PostgreSqlFixture fixture)
 {
     [Fact]
-    public async Task Handle_WhenProductIsActive_DeactivatesWithoutOutboxRow()
+    public async Task Send_WhenProductIsActive_DeactivatesWithoutOutboxRow()
     {
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
@@ -52,9 +53,9 @@ public sealed class DeactivateProductIntegrationTests(
 
         dbContext.ChangeTracker.Clear();
 
-        DeactivateProductCommandHandler handler = new(dbContext);
+        ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
-        DeactivateProductResult? result = await handler.Handle(
+        DeactivateProductResult? result = await sender.Send(
             new DeactivateProductCommand(seeded.Id.Value),
             cancellationToken);
 
@@ -107,7 +108,8 @@ public sealed class DeactivateProductIntegrationTests(
 
         dbContext.ChangeTracker.Clear();
 
-        DeactivateProductCommandHandler handler = new(dbContext);
+        DeactivateProductCommandHandler handler = ActivatorUtilities
+            .CreateInstance<DeactivateProductCommandHandler>(scope.ServiceProvider);
 
         DeactivateProductResult? result = await handler.Handle(
             new DeactivateProductCommand(seeded.Id.Value),

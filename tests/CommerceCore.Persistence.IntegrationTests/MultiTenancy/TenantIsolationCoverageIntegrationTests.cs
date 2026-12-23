@@ -8,7 +8,6 @@ using CommerceCore.Domain.Catalog.ProductTypes.Enums;
 using CommerceCore.Domain.Catalog.ProductTypes.ValueObjects;
 using CommerceCore.Domain.Common.ValueObjects;
 using CommerceCore.Domain.Common.ValueObjects.Localization;
-using CommerceCore.Modules.Catalog.Application.Common.Abstractions.Persistence;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
 using CommerceCore.Platform.Contracts;
 using Microsoft.Extensions.DependencyInjection;
@@ -357,14 +356,9 @@ public sealed class TenantIsolationCoverageIntegrationTests(
         CommerceCoreDbContext dbContext = scope.ServiceProvider
             .GetRequiredService<CommerceCoreDbContext>();
 
-        IProductTypeSchemaCoordinator schemaCoordinator = scope.ServiceProvider
-            .GetRequiredService<IProductTypeSchemaCoordinator>();
-
         // catalog.product_types and catalog.product_type_effective_schema
-        CreateProductTypeResult productType = await new CreateProductTypeCommandHandler(
-                dbContext,
-                schemaCoordinator,
-                scope.ServiceProvider.GetRequiredService<ITenantContext>())
+        CreateProductTypeResult productType = await ActivatorUtilities
+            .CreateInstance<CreateProductTypeCommandHandler>(scope.ServiceProvider)
             .Handle(
                 new CreateProductTypeCommand(
                     $"isolation_{Guid.NewGuid():N}",
@@ -373,10 +367,8 @@ public sealed class TenantIsolationCoverageIntegrationTests(
                 cancellationToken);
 
         // catalog.attribute_definitions
-        DefineAttributeResult attribute = await new DefineAttributeCommandHandler(
-                dbContext,
-                schemaCoordinator,
-                scope.ServiceProvider.GetRequiredService<IAttributeDefinitionRegistry>())
+        DefineAttributeResult attribute = await ActivatorUtilities
+            .CreateInstance<DefineAttributeCommandHandler>(scope.ServiceProvider)
             .Handle(
                 new DefineAttributeCommand(
                     productType.ProductTypeId,
@@ -393,7 +385,8 @@ public sealed class TenantIsolationCoverageIntegrationTests(
                 cancellationToken);
 
         // catalog.attribute_options
-        await new AddAttributeOptionCommandHandler(dbContext, schemaCoordinator)
+        await ActivatorUtilities
+            .CreateInstance<AddAttributeOptionCommandHandler>(scope.ServiceProvider)
             .Handle(
                 new AddAttributeOptionCommand(
                     productType.ProductTypeId,

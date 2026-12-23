@@ -2,14 +2,12 @@ using CommerceCore.Application.Catalog.Products.Commands.SetProductSpecification
 using CommerceCore.Domain.Catalog.Attributes.ValueObjects;
 using CommerceCore.Domain.Catalog.Products;
 using CommerceCore.Domain.Catalog.Products.Enums;
-using CommerceCore.Domain.Catalog.ProductTypes.Schema;
+using CommerceCore.Domain.Catalog.Products.ValueObjects;
+using CommerceCore.Domain.Catalog.ProductTypes.Enums;
 using CommerceCore.Domain.Catalog.ProductTypes.ValueObjects;
-using CommerceCore.Domain.Common.ValueObjects;
-using CommerceCore.Domain.Common.ValueObjects.Localization;
-using CommerceCore.Modules.Catalog.Application.Common.Abstractions.Persistence;
 using CommerceCore.Persistence.IntegrationTests.Infrastructure;
-using CommerceCore.Platform.Contracts;
 using FluentValidation;
+using Mediator;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -19,13 +17,28 @@ namespace CommerceCore.Persistence.IntegrationTests.Products;
 public sealed class SetProductSpecificationsIntegrationTests(
     PostgreSqlFixture fixture)
 {
+    private static readonly AttributeSpec RamGbAttribute = new(
+        "ram_gb",
+        AttributeDataType.Integer,
+        AttributeScope.ProductSpecification,
+        MinimumValue: 4,
+        MaximumValue: 256);
+
+    private static readonly AttributeSpec WeightAttribute = new(
+        "weight",
+        AttributeDataType.Measurement,
+        AttributeScope.ProductSpecification,
+        MinimumValue: 100,
+        MaximumValue: 10000,
+        MeasurementUnitFamily: "mass");
+
     [Fact]
-    public async Task Handle_WithValidSpecifications_PersistsJsonbAndSchemaVersion()
+    public async Task Send_WithValidSpecifications_PersistsJsonbAndSchemaVersion()
     {
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
 
-        TenantId tenantId = fixture.SetTenantForCurrentTest();
+        fixture.SetTenantForCurrentTest();
 
         await using AsyncServiceScope scope =
             fixture.Services.CreateAsyncScope();
@@ -33,45 +46,43 @@ public sealed class SetProductSpecificationsIntegrationTests(
         CommerceCoreDbContext dbContext = scope.ServiceProvider
             .GetRequiredService<CommerceCoreDbContext>();
 
-        Product product = await SeedProductAsync(
-            dbContext,
+        CatalogSeed seed = new(scope.ServiceProvider);
+
+        SeededProductType productType = await seed.SeedProductTypeAsync(
             cancellationToken,
-            tenantId);
+            RamGbAttribute);
 
-        IProductTypeEffectiveSchemaReader schemaReader =
-            scope.ServiceProvider.GetRequiredService<
-                IProductTypeEffectiveSchemaReader>();
+        ProductId productId = await seed.CreateProductAsync(
+            productType.Id,
+            cancellationToken);
 
-        ICatalogSchemaValidator schemaValidator =
-            scope.ServiceProvider.GetRequiredService<
-                ICatalogSchemaValidator>();
-
-        SetProductSpecificationsCommandHandler handler = new(
-            dbContext,
-            schemaReader,
-            schemaValidator);
+        ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
         AttributeValueBag specifications = AttributeValueBag.Empty.With(
             AttributeKey.Create("ram_gb"),
             AttributeValue.Integer.Create(16));
 
-        SetProductSpecificationsResult result = await handler.Handle(
+        SetProductSpecificationsResult result = await sender.Send(
             new SetProductSpecificationsCommand(
-                product.Id.Value,
+                productId.Value,
                 specifications),
             cancellationToken);
 
         Assert.True(result.Changed);
-        Assert.Equal(product.Id.Value, result.ProductId);
-        Assert.Equal(42, result.ValidatedAgainstVersion);
+        Assert.Equal(productId.Value, result.ProductId);
+        Assert.Equal(
+            productType.EffectiveSchemaVersion,
+            result.ValidatedAgainstVersion);
 
         dbContext.ChangeTracker.Clear();
 
         Product persistedProduct = await dbContext.Products.SingleAsync(
-            item => item.Id == product.Id,
+            item => item.Id == productId,
             cancellationToken);
 
-        Assert.Equal(42, persistedProduct.ValidatedAgainstVersion);
+        Assert.Equal(
+            productType.EffectiveSchemaVersion,
+            persistedProduct.ValidatedAgainstVersion);
 
         Assert.True(
             persistedProduct.Specifications.TryGetValue(
@@ -90,7 +101,7 @@ public sealed class SetProductSpecificationsIntegrationTests(
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
 
-        TenantId tenantId = fixture.SetTenantForCurrentTest();
+        fixture.SetTenantForCurrentTest();
 
         await using AsyncServiceScope scope =
             fixture.Services.CreateAsyncScope();
@@ -98,24 +109,18 @@ public sealed class SetProductSpecificationsIntegrationTests(
         CommerceCoreDbContext dbContext = scope.ServiceProvider
             .GetRequiredService<CommerceCoreDbContext>();
 
-        Product product = await SeedProductAsync(
-            dbContext,
+        CatalogSeed seed = new(scope.ServiceProvider);
+
+        SeededProductType productType = await seed.SeedProductTypeAsync(
             cancellationToken,
-            tenantId,
-            CreateMassMeasurementSchemaJson());
+            WeightAttribute);
 
-        IProductTypeEffectiveSchemaReader schemaReader =
-            scope.ServiceProvider.GetRequiredService<
-                IProductTypeEffectiveSchemaReader>();
+        ProductId productId = await seed.CreateProductAsync(
+            productType.Id,
+            cancellationToken);
 
-        ICatalogSchemaValidator schemaValidator =
-            scope.ServiceProvider.GetRequiredService<
-                ICatalogSchemaValidator>();
-
-        SetProductSpecificationsCommandHandler handler = new(
-            dbContext,
-            schemaReader,
-            schemaValidator);
+        SetProductSpecificationsCommandHandler handler = ActivatorUtilities
+            .CreateInstance<SetProductSpecificationsCommandHandler>(scope.ServiceProvider);
 
         ProductSpecificationsInput specifications = new(
             new Dictionary<AttributeKey, ProductSpecificationInputValue>
@@ -128,17 +133,19 @@ public sealed class SetProductSpecificationsIntegrationTests(
 
         SetProductSpecificationsResult result = await handler.Handle(
             new SetProductSpecificationsCommand(
-                product.Id.Value,
+                productId.Value,
                 specifications),
             cancellationToken);
 
         Assert.True(result.Changed);
-        Assert.Equal(42, result.ValidatedAgainstVersion);
+        Assert.Equal(
+            productType.EffectiveSchemaVersion,
+            result.ValidatedAgainstVersion);
 
         dbContext.ChangeTracker.Clear();
 
         Product persistedProduct = await dbContext.Products.SingleAsync(
-            item => item.Id == product.Id,
+            item => item.Id == productId,
             cancellationToken);
 
         Assert.True(
@@ -161,7 +168,7 @@ public sealed class SetProductSpecificationsIntegrationTests(
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
 
-        TenantId tenantId = fixture.SetTenantForCurrentTest();
+        fixture.SetTenantForCurrentTest();
 
         await using AsyncServiceScope scope =
             fixture.Services.CreateAsyncScope();
@@ -169,24 +176,18 @@ public sealed class SetProductSpecificationsIntegrationTests(
         CommerceCoreDbContext dbContext = scope.ServiceProvider
             .GetRequiredService<CommerceCoreDbContext>();
 
-        Product product = await SeedProductAsync(
-            dbContext,
+        CatalogSeed seed = new(scope.ServiceProvider);
+
+        SeededProductType productType = await seed.SeedProductTypeAsync(
             cancellationToken,
-            tenantId,
-            CreateMassMeasurementSchemaJson());
+            WeightAttribute);
 
-        IProductTypeEffectiveSchemaReader schemaReader =
-            scope.ServiceProvider.GetRequiredService<
-                IProductTypeEffectiveSchemaReader>();
+        ProductId productId = await seed.CreateProductAsync(
+            productType.Id,
+            cancellationToken);
 
-        ICatalogSchemaValidator schemaValidator =
-            scope.ServiceProvider.GetRequiredService<
-                ICatalogSchemaValidator>();
-
-        SetProductSpecificationsCommandHandler handler = new(
-            dbContext,
-            schemaReader,
-            schemaValidator);
+        SetProductSpecificationsCommandHandler handler = ActivatorUtilities
+            .CreateInstance<SetProductSpecificationsCommandHandler>(scope.ServiceProvider);
 
         ProductSpecificationsInput specifications = new(
             new Dictionary<AttributeKey, ProductSpecificationInputValue>
@@ -200,7 +201,7 @@ public sealed class SetProductSpecificationsIntegrationTests(
         ValidationException exception = await Assert.ThrowsAsync<
             ValidationException>(() => handler.Handle(
                 new SetProductSpecificationsCommand(
-                    product.Id.Value,
+                    productId.Value,
                     specifications),
                 cancellationToken).AsTask());
 
@@ -212,7 +213,7 @@ public sealed class SetProductSpecificationsIntegrationTests(
         dbContext.ChangeTracker.Clear();
 
         Product persistedProduct = await dbContext.Products.SingleAsync(
-            item => item.Id == product.Id,
+            item => item.Id == productId,
             cancellationToken);
 
         Assert.Empty(persistedProduct.Specifications.Values);
@@ -225,7 +226,7 @@ public sealed class SetProductSpecificationsIntegrationTests(
         CancellationToken cancellationToken =
             TestContext.Current.CancellationToken;
 
-        TenantId tenantId = fixture.SetTenantForCurrentTest();
+        fixture.SetTenantForCurrentTest();
 
         await using AsyncServiceScope scope =
             fixture.Services.CreateAsyncScope();
@@ -233,28 +234,23 @@ public sealed class SetProductSpecificationsIntegrationTests(
         CommerceCoreDbContext dbContext = scope.ServiceProvider
             .GetRequiredService<CommerceCoreDbContext>();
 
-        Product product = await SeedProductAsync(
-            dbContext,
+        CatalogSeed seed = new(scope.ServiceProvider);
+
+        SeededProductType productType = await seed.SeedProductTypeAsync(
             cancellationToken,
-            tenantId);
+            RamGbAttribute);
 
-        IProductTypeEffectiveSchemaReader schemaReader =
-            scope.ServiceProvider.GetRequiredService<
-                IProductTypeEffectiveSchemaReader>();
+        ProductId productId = await seed.CreateProductAsync(
+            productType.Id,
+            cancellationToken);
 
-        ICatalogSchemaValidator schemaValidator =
-            scope.ServiceProvider.GetRequiredService<
-                ICatalogSchemaValidator>();
-
-        SetProductSpecificationsCommandHandler handler = new(
-            dbContext,
-            schemaReader,
-            schemaValidator);
+        SetProductSpecificationsCommandHandler handler = ActivatorUtilities
+            .CreateInstance<SetProductSpecificationsCommandHandler>(scope.ServiceProvider);
 
         ValidationException exception = await Assert.ThrowsAsync<
             ValidationException>(() => handler.Handle(
                 new SetProductSpecificationsCommand(
-                    product.Id.Value,
+                    productId.Value,
                     AttributeValueBag.Empty.With(
                         AttributeKey.Create("ram_gb"),
                         AttributeValue.Text.Create("sixteen"))),
@@ -268,131 +264,10 @@ public sealed class SetProductSpecificationsIntegrationTests(
         dbContext.ChangeTracker.Clear();
 
         Product persistedProduct = await dbContext.Products.SingleAsync(
-            item => item.Id == product.Id,
+            item => item.Id == productId,
             cancellationToken);
 
         Assert.Empty(persistedProduct.Specifications.Values);
         Assert.Equal(0, persistedProduct.ValidatedAgainstVersion);
-    }
-
-    private static string CreateMassMeasurementSchemaJson() =>
-    """
-    {
-      "attributes": [
-        {
-          "id": "00000000-0000-0000-0000-000000000002",
-          "key": "weight",
-          "scope": "ProductSpecification",
-          "options": [],
-          "dataType": "Measurement",
-          "isRequired": false,
-          "displayOrder": 0,
-          "isDeprecated": false,
-          "maximumValue": 10000,
-          "minimumValue": 100,
-          "maximumLength": null,
-          "minimumLength": null,
-          "enforcementStatus": "Enforced",
-          "measurementUnitFamily": "mass"
-        }
-      ]
-    }
-    """;
-
-    private async Task<Product> SeedProductAsync(
-        CommerceCoreDbContext dbContext,
-        CancellationToken cancellationToken,
-        TenantId tenantId,
-        string? schemaJson = null)
-    {
-        Guid productTypeId = Guid.NewGuid();
-
-        string productTypeCode = $"spec_test_{Guid.NewGuid():N}";
-
-        schemaJson ??=
-         """
-        {
-          "attributes": [
-            {
-              "id": "00000000-0000-0000-0000-000000000001",
-              "key": "ram_gb",
-              "scope": "ProductSpecification",
-              "options": [],
-              "dataType": "Integer",
-              "isRequired": false,
-              "displayOrder": 0,
-              "isDeprecated": false,
-              "maximumValue": 256,
-              "minimumValue": 4,
-              "maximumLength": null,
-              "minimumLength": null,
-              "enforcementStatus": "Enforced",
-              "measurementUnitFamily": null
-            }
-          ]
-        }
-        """;
-
-        await dbContext.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            INSERT INTO catalog.product_types (
-                id,
-                tenant_id,
-                code,
-                is_assignable,
-                own_schema_version,
-                created_at_utc,
-                created_by)
-            VALUES (
-                {productTypeId},
-                {tenantId.Value},
-                {productTypeCode},
-                TRUE,
-                0,
-                CURRENT_TIMESTAMP,
-                'integration-test');
-            """,
-            cancellationToken);
-
-        await dbContext.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            INSERT INTO catalog.product_type_effective_schema (
-                product_type_id,
-                tenant_id,
-                effective_schema_version,
-                schema,
-                updated_at_utc)
-            VALUES (
-                {productTypeId},
-                {tenantId.Value},
-                42,
-                CAST({schemaJson} AS jsonb),
-                CURRENT_TIMESTAMP);
-            """,
-            cancellationToken);
-
-        LanguageCode language = LanguageCode.Create("en");
-
-        LocalizedText name = LocalizedText.Create(
-            language,
-            [
-                new KeyValuePair<LanguageCode, string>(
-                    language,
-                    "Specification test product")
-            ]);
-
-        Product product = Product.Create(
-            tenantId,
-            name,
-            Money.Create(100m, "USD"),
-            ProductTypeId.From(productTypeId),
-            new DateTimeOffset(
-                2026, 8, 21, 10, 0, 0, TimeSpan.Zero));
-
-        dbContext.Products.Add(product);
-
-        await dbContext.SaveChangesAsync(cancellationToken);
-
-        return product;
     }
 }
