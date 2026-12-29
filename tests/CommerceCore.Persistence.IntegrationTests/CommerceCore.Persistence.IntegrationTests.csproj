@@ -42,6 +42,7 @@
     <ProjectReference Include="..\..\src\Platform\CommerceCore.Platform.Contracts\CommerceCore.Platform.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Modules\Catalog\CommerceCore.Modules.Catalog.Domain\CommerceCore.Modules.Catalog.Domain.csproj" />
     <ProjectReference Include="..\..\src\Modules\Catalog\CommerceCore.Modules.Catalog.Application\CommerceCore.Modules.Catalog.Application.csproj" />
+    <ProjectReference Include="..\..\tools\CommerceCore.Bootstrap\CommerceCore.Bootstrap.csproj" />
   </ItemGroup>
 
 </Project>

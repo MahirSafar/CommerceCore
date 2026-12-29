@@ -208,7 +208,7 @@ public sealed class LayerDependencyTests
 
     // Assembly-level rules: the compiled assembly must not reference these assemblies at all.
     // The compiler drops unused references, so this matches actual use and cannot drift with
-    // namespaces. Bootstrap declares no namespace, so only this kind of rule can cover it.
+    // namespaces.
     private static readonly ReferenceRule[] ReferenceRules =
     [
         new("Application", ApplicationAssembly,

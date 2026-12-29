@@ -21,4 +21,8 @@
 		<ProjectReference Include="..\..\src\Platform\CommerceCore.Platform.ControlPlane\CommerceCore.Platform.ControlPlane.csproj" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<InternalsVisibleTo Include="CommerceCore.Persistence.IntegrationTests" />
+	</ItemGroup>
+
 </Project>
