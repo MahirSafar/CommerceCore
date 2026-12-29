@@ -19,7 +19,8 @@ namespace CommerceCore.Persistence.IntegrationTests.MultiTenancy;
 /// Pins the database-level tenant isolation contract of every tenant-scoped table.
 /// Tables are discovered from the PostgreSQL catalog, so a new tenant table is checked
 /// without editing this class; the behavioural probes then need a seeded row for it
-/// (see <see cref="SeedOwnerRowsAsync"/>).
+/// (see <see cref="SeedOwnerRowsAsync"/>), and a unique index that does not lead with
+/// tenant_id needs an entry in <see cref="UniqueIndexesWithoutTenantId"/>.
 /// </summary>
 [Collection(nameof(PostgreSqlCollection))]
 public sealed class TenantIsolationCoverageIntegrationTests(
@@ -62,6 +63,23 @@ public sealed class TenantIsolationCoverageIntegrationTests(
         FROM pg_catalog.pg_policies AS p;
         """;
 
+    // Unique indexes and exclusion constraints. An index that starts with an expression has no
+    // leading column; the LEFT JOIN reports it instead of dropping it.
+    private const string UniqueIndexesSql = """
+        SELECT format('%I.%I', n.nspname, t.relname),
+               format('%s.%s', n.nspname, c.relname),
+               a.attname
+        FROM pg_catalog.pg_index AS i
+        JOIN pg_catalog.pg_class AS c ON c.oid = i.indexrelid
+        JOIN pg_catalog.pg_class AS t ON t.oid = i.indrelid
+        JOIN pg_catalog.pg_namespace AS n ON n.oid = t.relnamespace
+        LEFT JOIN pg_catalog.pg_attribute AS a
+            ON a.attrelid = i.indrelid
+            AND a.attnum = i.indkey[0]
+        WHERE i.indisunique OR i.indisexclusion
+        ORDER BY 2;
+        """;
+
     // The tables this test was written against; the discovery query must find all of them.
     private static readonly string[] KnownTenantTables =
     [
@@ -72,6 +90,20 @@ public sealed class TenantIsolationCoverageIntegrationTests(
         "catalog.product_variants",
         "catalog.products",
         "outbox.messages",
+    ];
+
+    // Unique checks bypass row-level security: they see the rows of every tenant. An index that
+    // does not lead with tenant_id therefore lets one tenant block, or detect, another tenant's
+    // value. These primary keys hold only an id that the domain generates and no request can
+    // choose. Add an index here only with a reason why no tenant can choose its value.
+    private static readonly string[] UniqueIndexesWithoutTenantId =
+    [
+        "catalog.PK_attribute_definitions",
+        "catalog.PK_attribute_options",
+        "catalog.PK_product_types",
+        "catalog.PK_product_variants",
+        "catalog.PK_products",
+        "outbox.PK_messages",
     ];
 
     [Fact]
@@ -149,6 +181,37 @@ public sealed class TenantIsolationCoverageIntegrationTests(
         }
 
         Assert.Empty(violations);
+    }
+
+    [Fact]
+    public async Task TenantScopedTables_UniqueIndexes_LeadWithTenantId()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+
+        IReadOnlyList<TenantTable> tables = await ReadTenantTablesAsync(cancellationToken);
+        ILookup<string, UniqueIndex> indexes =
+            (await ReadUniqueIndexesAsync(cancellationToken))
+            .ToLookup(index => index.TableName, StringComparer.Ordinal);
+
+        UniqueIndex[] withoutTenantId = tables
+            .SelectMany(table => indexes[table.Name])
+            .Where(index => index.LeadingColumn != "tenant_id")
+            .ToArray();
+
+        IEnumerable<string> unlisted = withoutTenantId
+            .Where(index => !UniqueIndexesWithoutTenantId.Contains(index.Name))
+            .Select(index =>
+                $"{index.Name} on {index.TableName} leads with {index.LeadingColumn ?? "an expression"}, not tenant_id");
+
+        IEnumerable<string> outdated = UniqueIndexesWithoutTenantId
+            .Except(withoutTenantId.Select(index => index.Name))
+            .Select(name =>
+                $"{name} is listed as an exception, but it is missing or leads with tenant_id");
+
+        string[] violations = [.. unlisted, .. outdated];
+
+        // Assert.Empty would cut every line after 50 characters, and index names can be longer.
+        Assert.True(violations.Length == 0, string.Join(Environment.NewLine, violations));
     }
 
     [Fact]
@@ -478,6 +541,28 @@ public sealed class TenantIsolationCoverageIntegrationTests(
         return policies;
     }
 
+    private async Task<IReadOnlyList<UniqueIndex>> ReadUniqueIndexesAsync(
+        CancellationToken cancellationToken)
+    {
+        await using NpgsqlConnection connection =
+            await OpenApplicationConnectionAsync(cancellationToken);
+
+        await using var command = new NpgsqlCommand(UniqueIndexesSql, connection);
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+
+        var indexes = new List<UniqueIndex>();
+
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            indexes.Add(new UniqueIndex(
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2)));
+        }
+
+        return indexes;
+    }
+
     private async Task<T> ScalarAsync<T>(
         TenantId? sessionTenant,
         string sql,
@@ -591,6 +676,11 @@ public sealed class TenantIsolationCoverageIntegrationTests(
         string Command,
         string? Using,
         string? WithCheck);
+
+    private sealed record UniqueIndex(
+        string TableName,
+        string Name,
+        string? LeadingColumn);
 
     private sealed record ProbeResult(int? RowsAffected, string? SqlState)
     {
