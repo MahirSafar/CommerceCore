@@ -187,12 +187,256 @@ public sealed class AttributeDefinitionTests
     {
         AttributeDefinition definition = Create(isRequired: true);
 
-        Assert.Throws<ProductTypeDomainException>(() => definition.Deprecate());
+        ProductTypeDomainException exception = Assert.Throws<ProductTypeDomainException>(() =>
+            definition.Deprecate());
+
+        Assert.Equal(
+            "attribute_definition.required_attribute_cannot_be_deprecated",
+            exception.Code);
 
         definition.MakeOptional();
 
         Assert.True(definition.Deprecate());
         Assert.True(definition.IsDeprecated);
+    }
+
+    [Theory]
+    [InlineData(AttributeEnforcementStatus.Backfilling)]
+    [InlineData(AttributeEnforcementStatus.Enforced)]
+    public void BeginBackfilling_WhenNotDraft_ThrowsDomainException(
+        AttributeEnforcementStatus status)
+    {
+        AttributeDefinition definition = CreateRequired(status);
+
+        ProductTypeDomainException exception = Assert.Throws<ProductTypeDomainException>(() =>
+            definition.BeginBackfilling());
+
+        Assert.Equal(
+            "attribute_definition.invalid_enforcement_transition",
+            exception.Code);
+        Assert.Equal(status, definition.EnforcementStatus);
+    }
+
+    [Theory]
+    [InlineData(AttributeEnforcementStatus.Draft)]
+    [InlineData(AttributeEnforcementStatus.Enforced)]
+    public void Enforce_WhenNotBackfilling_ThrowsDomainException(
+        AttributeEnforcementStatus status)
+    {
+        AttributeDefinition definition = CreateRequired(status);
+
+        ProductTypeDomainException exception = Assert.Throws<ProductTypeDomainException>(() =>
+            definition.Enforce(allExistingProductsComply: true));
+
+        Assert.Equal(
+            "attribute_definition.invalid_enforcement_transition",
+            exception.Code);
+        Assert.Equal(status, definition.EnforcementStatus);
+    }
+
+    [Fact]
+    public void BeginBackfilling_OptionalAttribute_ThrowsDomainException()
+    {
+        AttributeDefinition definition = Create(isRequired: false);
+
+        ProductTypeDomainException exception = Assert.Throws<ProductTypeDomainException>(() =>
+            definition.BeginBackfilling());
+
+        Assert.Equal("attribute_definition.not_required", exception.Code);
+    }
+
+    [Fact]
+    public void Enforce_OptionalAttribute_ThrowsDomainException()
+    {
+        AttributeDefinition definition = Create(isRequired: false);
+
+        ProductTypeDomainException exception = Assert.Throws<ProductTypeDomainException>(() =>
+            definition.Enforce(allExistingProductsComply: true));
+
+        Assert.Equal("attribute_definition.not_required", exception.Code);
+    }
+
+    [Fact]
+    public void MakeRequired_OptionalAttribute_ReturnsToDraft()
+    {
+        AttributeDefinition definition = Create(isRequired: false);
+
+        Assert.True(definition.MakeRequired());
+        Assert.True(definition.IsRequired);
+        Assert.Equal(AttributeEnforcementStatus.Draft, definition.EnforcementStatus);
+    }
+
+    [Fact]
+    public void MakeRequired_RequiredAttribute_KeepsEnforcementStatus()
+    {
+        AttributeDefinition definition = CreateRequired(AttributeEnforcementStatus.Enforced);
+
+        Assert.False(definition.MakeRequired());
+        Assert.Equal(AttributeEnforcementStatus.Enforced, definition.EnforcementStatus);
+    }
+
+    [Fact]
+    public void MakeRequired_DeprecatedAttribute_ThrowsDomainException()
+    {
+        AttributeDefinition definition = Create(isRequired: false);
+        definition.Deprecate();
+
+        ProductTypeDomainException exception = Assert.Throws<ProductTypeDomainException>(() =>
+            definition.MakeRequired());
+
+        Assert.Equal("attribute_definition.deprecated", exception.Code);
+        Assert.False(definition.IsRequired);
+    }
+
+    [Fact]
+    public void AddOption_ToDeprecatedAttribute_ThrowsDomainException()
+    {
+        AttributeDefinition definition = Create(dataType: AttributeDataType.SingleSelect);
+        definition.Deprecate();
+
+        ProductTypeDomainException exception = Assert.Throws<ProductTypeDomainException>(() =>
+            definition.AddOption(AttributeOptionCode.Create("black"), 0));
+
+        Assert.Equal("attribute_definition.deprecated", exception.Code);
+    }
+
+    [Fact]
+    public void AddOption_WithDuplicateDisplayOrder_ThrowsDomainException()
+    {
+        AttributeDefinition definition = Create(dataType: AttributeDataType.SingleSelect);
+
+        definition.AddOption(AttributeOptionCode.Create("black"), 0);
+
+        ProductTypeDomainException exception = Assert.Throws<ProductTypeDomainException>(() =>
+            definition.AddOption(AttributeOptionCode.Create("white"), 0));
+
+        Assert.Equal(
+            "attribute_definition.duplicate_option_display_order",
+            exception.Code);
+    }
+
+    [Fact]
+    public void DeprecateOption_OwnOption_DeprecatesItOnce()
+    {
+        AttributeDefinition definition = Create(dataType: AttributeDataType.SingleSelect);
+        AttributeOption option = definition.AddOption(AttributeOptionCode.Create("black"), 0);
+
+        Assert.True(definition.DeprecateOption(option.Id));
+        Assert.True(option.IsDeprecated);
+        Assert.False(definition.DeprecateOption(option.Id));
+    }
+
+    [Fact]
+    public void DeprecateOption_UnknownOption_ThrowsDomainException()
+    {
+        AttributeDefinition definition = Create(dataType: AttributeDataType.SingleSelect);
+
+        ProductTypeDomainException exception = Assert.Throws<ProductTypeDomainException>(() =>
+            definition.DeprecateOption(AttributeOptionId.New()));
+
+        Assert.Equal("attribute_definition.option_not_found", exception.Code);
+    }
+
+    [Theory]
+    [InlineData(AttributeDataType.Text)]
+    [InlineData(AttributeDataType.Boolean)]
+    [InlineData(AttributeDataType.SingleSelect)]
+    [InlineData(AttributeDataType.MultiSelect)]
+    public void Create_NonNumericWithNumericLimit_ThrowsDomainException(
+        AttributeDataType dataType)
+    {
+        ProductTypeDomainException exception = Assert.Throws<ProductTypeDomainException>(() =>
+            Create(dataType: dataType, maximumValue: 10m));
+
+        Assert.Equal(
+            "attribute_definition.numeric_range_not_supported",
+            exception.Code);
+    }
+
+    [Fact]
+    public void Create_WithMinimumValueAboveMaximumValue_ThrowsDomainException()
+    {
+        ProductTypeDomainException exception = Assert.Throws<ProductTypeDomainException>(() =>
+            Create(
+                dataType: AttributeDataType.Decimal,
+                minimumValue: 10m,
+                maximumValue: 1m));
+
+        Assert.Equal("attribute_definition.invalid_numeric_range", exception.Code);
+    }
+
+    [Theory]
+    [InlineData(AttributeDataType.Integer)]
+    [InlineData(AttributeDataType.Decimal)]
+    [InlineData(AttributeDataType.Boolean)]
+    [InlineData(AttributeDataType.SingleSelect)]
+    [InlineData(AttributeDataType.MultiSelect)]
+    [InlineData(AttributeDataType.Measurement)]
+    public void Create_NonTextWithLengthLimit_ThrowsDomainException(
+        AttributeDataType dataType)
+    {
+        ProductTypeDomainException exception = Assert.Throws<ProductTypeDomainException>(() =>
+            Create(
+                dataType: dataType,
+                maximumLength: 10,
+                measurementUnitFamily:
+                    dataType == AttributeDataType.Measurement
+                        ? MeasurementUnitFamily.Create("mass")
+                        : null));
+
+        Assert.Equal(
+            "attribute_definition.length_constraint_not_supported",
+            exception.Code);
+    }
+
+    [Theory]
+    [InlineData(-1, null)]
+    [InlineData(null, -1)]
+    public void Create_TextWithNegativeLength_ThrowsDomainException(
+        int? minimumLength,
+        int? maximumLength)
+    {
+        ProductTypeDomainException exception = Assert.Throws<ProductTypeDomainException>(() =>
+            Create(
+                dataType: AttributeDataType.Text,
+                minimumLength: minimumLength,
+                maximumLength: maximumLength));
+
+        Assert.Equal("attribute_definition.invalid_length", exception.Code);
+    }
+
+    [Theory]
+    [InlineData(AttributeDataType.Text)]
+    [InlineData(AttributeDataType.Integer)]
+    [InlineData(AttributeDataType.Decimal)]
+    [InlineData(AttributeDataType.Boolean)]
+    [InlineData(AttributeDataType.SingleSelect)]
+    [InlineData(AttributeDataType.MultiSelect)]
+    public void Create_NonMeasurementWithUnitFamily_ThrowsDomainException(
+        AttributeDataType dataType)
+    {
+        ProductTypeDomainException exception = Assert.Throws<ProductTypeDomainException>(() =>
+            Create(
+                dataType: dataType,
+                measurementUnitFamily: MeasurementUnitFamily.Create("mass")));
+
+        Assert.Equal(
+            "attribute_definition.measurement_unit_family_not_supported",
+            exception.Code);
+    }
+
+    private static AttributeDefinition CreateRequired(
+        AttributeEnforcementStatus status)
+    {
+        AttributeDefinition definition = Create(isRequired: true);
+
+        if (status != AttributeEnforcementStatus.Draft)
+            definition.BeginBackfilling();
+
+        if (status == AttributeEnforcementStatus.Enforced)
+            definition.Enforce(allExistingProductsComply: true);
+
+        return definition;
     }
 
     private static AttributeDefinition Create(

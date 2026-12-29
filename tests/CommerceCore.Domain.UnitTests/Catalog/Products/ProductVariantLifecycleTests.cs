@@ -63,23 +63,42 @@ public sealed class ProductVariantLifecycleTests
             exception.Code);
     }
 
-    [Fact]
-    public void DeactivateVariant_WhenItIsProductLastActiveVariant_ThrowsDomainException()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DeactivateVariant_ActiveDefaultOfActiveProduct_Throws(
+        bool hasOtherActiveVariant)
     {
         Product product = CreateProduct();
 
-        ProductVariant variant = product.AddVariant(
-            VariantSku.Create("laptop-black"),
+        ProductVariant defaultVariant = product.AddVariant(
+            VariantSku.Create("laptop-white"),
             Money.Create(100m, "USD"),
-            AttributeValueBag.Empty,
+            AttributeValueBag.Empty.With(
+                AttributeKey.Create("color"),
+                AttributeValue.SingleSelect.Create("white")),
             isDefault: true);
 
-        product.ActivateVariant(variant.Id);
+        product.ActivateVariant(defaultVariant.Id);
+
+        if (hasOtherActiveVariant)
+        {
+            ProductVariant otherVariant = product.AddVariant(
+                VariantSku.Create("laptop-black"),
+                Money.Create(100m, "USD"),
+                AttributeValueBag.Empty.With(
+                    AttributeKey.Create("color"),
+                    AttributeValue.SingleSelect.Create("black")),
+                isDefault: false);
+
+            product.ActivateVariant(otherVariant.Id);
+        }
+
         product.Activate();
 
         ProductDomainException exception = Assert.Throws<
             ProductDomainException>(() =>
-                product.DeactivateVariant(variant.Id));
+                product.DeactivateVariant(defaultVariant.Id));
 
         Assert.Equal(
             "product.active_default_variant_cannot_be_deactivated",
@@ -168,30 +187,6 @@ public sealed class ProductVariantLifecycleTests
 
         Assert.Equal(
             "product.active_default_variant_must_be_active",
-            exception.Code);
-    }
-
-    [Fact]
-    public void DeactivateVariant_WhenProductIsActiveAndVariantIsActiveDefault_ThrowsDomainException()
-    {
-        Product product = CreateProduct();
-
-        ProductVariant defaultVariant = product.AddVariant(
-            VariantSku.Create("laptop-white"),
-            Money.Create(100m, "USD"),
-            AttributeValueBag.Empty.With(
-                AttributeKey.Create("color"),
-                AttributeValue.SingleSelect.Create("white")),
-            isDefault: true);
-
-        product.ActivateVariant(defaultVariant.Id);
-        product.Activate();
-
-        ProductDomainException exception = Assert.Throws<
-            ProductDomainException>(() => product.DeactivateVariant(defaultVariant.Id));
-
-        Assert.Equal(
-            "product.active_default_variant_cannot_be_deactivated",
             exception.Code);
     }
 }

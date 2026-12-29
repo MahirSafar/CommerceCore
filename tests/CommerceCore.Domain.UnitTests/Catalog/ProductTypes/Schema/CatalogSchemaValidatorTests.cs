@@ -9,6 +9,28 @@ public sealed class CatalogSchemaValidatorTests
 {
     private readonly CatalogSchemaValidator _validator = new();
 
+    public static TheoryData<AttributeDataType> DataTypes =>
+        [.. Enum.GetValues<AttributeDataType>()];
+
+    public static TheoryData<AttributeDataType, AttributeDataType> MismatchedDataTypes
+    {
+        get
+        {
+            TheoryData<AttributeDataType, AttributeDataType> pairs = [];
+
+            foreach (AttributeDataType declared in Enum.GetValues<AttributeDataType>())
+            {
+                foreach (AttributeDataType actual in Enum.GetValues<AttributeDataType>())
+                {
+                    if (actual != declared)
+                        pairs.Add(declared, actual);
+                }
+            }
+
+            return pairs;
+        }
+    }
+
     [Fact]
     public void ValidateProductSpecifications_WithValidValues_ReturnsValid()
     {
@@ -78,37 +100,34 @@ public sealed class CatalogSchemaValidatorTests
 
         Assert.False(result.IsValid);
 
-        Assert.Contains(
-            result.Errors,
-            error => error.Code == "catalog_schema.unknown_attribute");
-
-        Assert.Contains(
-            result.Errors,
-            error => error.Code == "catalog_schema.invalid_scope");
+        Assert.Collection(
+            SortByKey(result.Errors),
+            error => AssertError(error, "color", "catalog_schema.invalid_scope"),
+            error => AssertError(error, "unknown_key", "catalog_schema.unknown_attribute"));
     }
 
-    [Fact]
-    public void ValidateProductSpecifications_WithWrongValueType_ReturnsError()
+    [Theory]
+    [MemberData(nameof(DataTypes))]
+    public void ValidateProductSpecifications_WithValueOfDeclaredType_ReturnsValid(
+        AttributeDataType dataType)
     {
-        EffectiveProductTypeSchema schema = CreateSchema(
-            CreateDefinition(
-                key: "ram_gb",
-                dataType: AttributeDataType.Integer));
+        CatalogSchemaValidationResult result = ValidateSample(dataType, dataType);
 
-        AttributeValueBag specifications = AttributeValueBag.Empty
-            .With(
-                AttributeKey.Create("ram_gb"),
-                AttributeValue.Text.Create("16 GB"));
+        Assert.Empty(result.Errors);
+    }
 
-        CatalogSchemaValidationResult result =
-            _validator.ValidateProductSpecifications(
-                AttributeValueBag.Empty,
-                specifications,
-                schema);
+    [Theory]
+    [MemberData(nameof(MismatchedDataTypes))]
+    public void ValidateProductSpecifications_WithWrongValueType_ReturnsError(
+        AttributeDataType declaredType,
+        AttributeDataType valueType)
+    {
+        CatalogSchemaValidationResult result = ValidateSample(declaredType, valueType);
 
-        Assert.Contains(
-            result.Errors,
-            error => error.Code == "catalog_schema.attribute_type_mismatch");
+        AssertError(
+            Assert.Single(result.Errors),
+            "sample",
+            "catalog_schema.attribute_type_mismatch");
     }
 
     [Fact]
@@ -145,8 +164,28 @@ public sealed class CatalogSchemaValidatorTests
             error.Code);
     }
 
-    [Fact]
-    public void ValidateProductSpecifications_ValidatesTextAndNumericLimits()
+    [Theory]
+    [InlineData(
+        "ab",
+        "catalog_schema.minimum_length",
+        256,
+        "catalog_schema.maximum_value",
+        0.01,
+        "catalog_schema.minimum_value")]
+    [InlineData(
+        "abcdef",
+        "catalog_schema.maximum_length",
+        2,
+        "catalog_schema.minimum_value",
+        2,
+        "catalog_schema.maximum_value")]
+    public void ValidateProductSpecifications_ValidatesTextAndNumericLimits(
+        string title,
+        string titleError,
+        long ramGb,
+        string ramError,
+        decimal weightInKilograms,
+        string weightError)
     {
         EffectiveProductTypeSchema schema = CreateSchema(
             CreateDefinition(
@@ -170,16 +209,16 @@ public sealed class CatalogSchemaValidatorTests
         AttributeValueBag specifications = AttributeValueBag.Empty
             .With(
                 AttributeKey.Create("title"),
-                AttributeValue.Text.Create("ab"))
+                AttributeValue.Text.Create(title))
             .With(
                 AttributeKey.Create("ram_gb"),
-                AttributeValue.Integer.Create(256))
+                AttributeValue.Integer.Create(ramGb))
             .With(
                 AttributeKey.Create("weight"),
                 AttributeValue.Measurement.Create(
-                    value: 0.01m,
+                    value: weightInKilograms,
                     unit: "kg",
-                    canonicalValue: 10m,
+                    canonicalValue: weightInKilograms * 1000m,
                     canonicalUnit: "g"));
 
         CatalogSchemaValidationResult result =
@@ -188,36 +227,18 @@ public sealed class CatalogSchemaValidatorTests
                 specifications,
                 schema);
 
-        Assert.Contains(
-            result.Errors,
-            error => error.Code == "catalog_schema.minimum_length");
-
-        Assert.Contains(
-            result.Errors,
-            error => error.Code == "catalog_schema.maximum_value");
-
-        Assert.Contains(
-            result.Errors,
-            error => error.AttributeKey.Value == "weight" &&
-                     error.Code == "catalog_schema.minimum_value");
+        Assert.Collection(
+            SortByKey(result.Errors),
+            error => AssertError(error, "ram_gb", ramError),
+            error => AssertError(error, "title", titleError),
+            error => AssertError(error, "weight", weightError));
     }
 
     [Fact]
     public void ValidateProductSpecifications_WithUnknownOrDeprecatedOption_ReturnsError()
     {
-        EffectiveProductTypeSchema schema = CreateSchema(
-            CreateDefinition(
-                key: "finish",
-                dataType: AttributeDataType.SingleSelect,
-                options:
-                [
-                    new EffectiveAttributeOption(
-                        AttributeOptionCode.Create("space-black"),
-                        IsDeprecated: false),
-                    new EffectiveAttributeOption(
-                        AttributeOptionCode.Create("old-gold"),
-                        IsDeprecated: true)
-                ]));
+        EffectiveProductTypeSchema schema =
+            CreateFinishSchema(AttributeDataType.SingleSelect);
 
         CatalogSchemaValidationResult unknownOptionResult =
             _validator.ValidateProductSpecifications(
@@ -235,14 +256,84 @@ public sealed class CatalogSchemaValidatorTests
                     AttributeValue.SingleSelect.Create("old-gold")),
                 schema);
 
-        Assert.Contains(
-            unknownOptionResult.Errors,
-            error => error.Code == "catalog_schema.option_not_allowed");
+        AssertError(
+            Assert.Single(unknownOptionResult.Errors),
+            "finish",
+            "catalog_schema.option_not_allowed");
 
-        Assert.Contains(
-            deprecatedOptionResult.Errors,
-            error => error.Code ==
-                "catalog_schema.deprecated_option_read_only");
+        AssertError(
+            Assert.Single(deprecatedOptionResult.Errors),
+            "finish",
+            "catalog_schema.deprecated_option_read_only");
+    }
+
+    [Fact]
+    public void ValidateProductSpecifications_WithMultiSelect_ReturnsErrorPerRejectedOption()
+    {
+        CatalogSchemaValidationResult result =
+            _validator.ValidateProductSpecifications(
+                AttributeValueBag.Empty,
+                AttributeValueBag.Empty.With(
+                    AttributeKey.Create("finish"),
+                    AttributeValue.MultiSelect.Create(
+                        ["unknown", "space-black", "old-gold"])),
+                CreateFinishSchema(AttributeDataType.MultiSelect));
+
+        // MultiSelect sorts its codes, so "old-gold" is checked before "unknown".
+        Assert.Collection(
+            result.Errors,
+            error => AssertError(
+                error,
+                "finish",
+                "catalog_schema.deprecated_option_read_only"),
+            error => AssertError(
+                error,
+                "finish",
+                "catalog_schema.option_not_allowed"));
+    }
+
+    [Theory]
+    [InlineData(AttributeDataType.SingleSelect)]
+    [InlineData(AttributeDataType.MultiSelect)]
+    public void ValidateProductSpecifications_WithUnchangedDeprecatedOption_ReturnsValid(
+        AttributeDataType dataType)
+    {
+        CatalogSchemaValidationResult result =
+            _validator.ValidateProductSpecifications(
+                CreateStoredFinish(),
+                CreateStoredFinish(),
+                CreateFinishSchema(dataType));
+
+        Assert.Empty(result.Errors);
+
+        AttributeValueBag CreateStoredFinish() =>
+            AttributeValueBag.Empty.With(
+                AttributeKey.Create("finish"),
+                dataType == AttributeDataType.SingleSelect
+                    ? AttributeValue.SingleSelect.Create("old-gold")
+                    : AttributeValue.MultiSelect.Create(["old-gold"]));
+    }
+
+    [Fact]
+    public void ValidateProductSpecifications_WithMeasurementWithoutUnitFamily_ReturnsError()
+    {
+        EffectiveProductTypeSchema schema = CreateSchema(
+            CreateDefinition(
+                key: "weight",
+                dataType: AttributeDataType.Measurement));
+
+        CatalogSchemaValidationResult result =
+            _validator.ValidateProductSpecifications(
+                AttributeValueBag.Empty,
+                AttributeValueBag.Empty.With(
+                    AttributeKey.Create("weight"),
+                    CreateValue(AttributeDataType.Measurement)),
+                schema);
+
+        AssertError(
+            Assert.Single(result.Errors),
+            "weight",
+            "catalog_schema.invalid_measurement_definition");
     }
 
     [Fact]
@@ -276,10 +367,89 @@ public sealed class CatalogSchemaValidatorTests
 
         Assert.True(unchangedResult.IsValid);
 
-        Assert.Contains(
-            changedResult.Errors,
-            error => error.Code ==
-                "catalog_schema.deprecated_attribute_read_only");
+        AssertError(
+            Assert.Single(changedResult.Errors),
+            "legacy_code",
+            "catalog_schema.deprecated_attribute_read_only");
+    }
+
+    private CatalogSchemaValidationResult ValidateSample(
+        AttributeDataType declaredType,
+        AttributeDataType valueType)
+    {
+        EffectiveProductTypeSchema schema = CreateSchema(
+            CreateDefinition(
+                key: "sample",
+                dataType: declaredType,
+                measurementUnitFamily:
+                    declaredType == AttributeDataType.Measurement
+                        ? MeasurementUnitFamily.Create("mass")
+                        : null,
+                options:
+                    declaredType is AttributeDataType.SingleSelect
+                        or AttributeDataType.MultiSelect
+                        ? [new EffectiveAttributeOption(
+                            AttributeOptionCode.Create("silver"),
+                            IsDeprecated: false)]
+                        : null));
+
+        return _validator.ValidateProductSpecifications(
+            AttributeValueBag.Empty,
+            AttributeValueBag.Empty.With(
+                AttributeKey.Create("sample"),
+                CreateValue(valueType)),
+            schema);
+    }
+
+    private static AttributeValue CreateValue(AttributeDataType dataType) =>
+        dataType switch
+        {
+            AttributeDataType.Text => AttributeValue.Text.Create("Aluminum"),
+            AttributeDataType.Integer => AttributeValue.Integer.Create(16),
+            AttributeDataType.Decimal => AttributeValue.Decimal.Create(15.6m),
+            AttributeDataType.Boolean => AttributeValue.Boolean.Create(true),
+            AttributeDataType.SingleSelect => AttributeValue.SingleSelect.Create("silver"),
+            AttributeDataType.MultiSelect => AttributeValue.MultiSelect.Create(["silver"]),
+            AttributeDataType.Measurement => AttributeValue.Measurement.Create(
+                value: 1.5m,
+                unit: "kg",
+                canonicalValue: 1500m,
+                canonicalUnit: "g"),
+            _ => throw new ArgumentOutOfRangeException(nameof(dataType), dataType, null)
+        };
+
+    private static void AssertError(
+        CatalogSchemaValidationError error,
+        string expectedKey,
+        string expectedCode)
+    {
+        Assert.Equal(expectedKey, error.AttributeKey.Value);
+        Assert.Equal(expectedCode, error.Code);
+    }
+
+    // The validator walks a dictionary, so the order of its errors is not a contract.
+    private static IEnumerable<CatalogSchemaValidationError> SortByKey(
+        IEnumerable<CatalogSchemaValidationError> errors) =>
+        errors.OrderBy(
+            error => error.AttributeKey.Value,
+            StringComparer.Ordinal);
+
+    private static EffectiveProductTypeSchema CreateFinishSchema(
+        AttributeDataType dataType)
+    {
+        return CreateSchema(
+            CreateDefinition(
+                key: "finish",
+                dataType: dataType,
+                options:
+                [
+                    new EffectiveAttributeOption(
+                        AttributeOptionCode.Create("space-black"),
+                        IsDeprecated: false),
+                    new EffectiveAttributeOption(
+                        AttributeOptionCode.Create("old-gold"),
+                        IsDeprecated: true)
+                ]));
     }
 
     private static EffectiveProductTypeSchema CreateSchema(

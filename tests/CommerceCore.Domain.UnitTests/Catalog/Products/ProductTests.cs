@@ -241,7 +241,7 @@ public class ProductTests
     }
 
     [Fact]
-    public void Activate_WithPositivePrice_SetsStatusToActive()
+    public void Activate_WithActiveDefaultVariant_SetsStatusToActive()
     {
         Product product = CreateProductWithActiveVariant();
 
@@ -249,6 +249,34 @@ public class ProductTests
 
         Assert.True(result);
         Assert.Equal(ProductStatus.Active, product.Status);
+    }
+
+    [Fact]
+    public void Activate_WithZeroPriceDefaultVariant_ThrowsProductDomainException()
+    {
+        Product product = CreateValidProduct();
+
+        ProductVariant variant = product.AddVariant(
+            VariantSku.Create("default-variant"),
+            Money.Create(0m, "USD"),
+            AttributeValueBag.Empty,
+            isDefault: true);
+
+        ProductDomainException variantException = Assert.Throws<ProductDomainException>(
+            () => product.ActivateVariant(variant.Id));
+
+        ProductDomainException productException = Assert.Throws<ProductDomainException>(
+            () => product.Activate());
+
+        Assert.Equal(
+            "product_variant.activation_requires_price",
+            variantException.Code);
+
+        Assert.Equal(
+            "product.activation_requires_active_default_variant",
+            productException.Code);
+
+        Assert.Equal(ProductStatus.Draft, product.Status);
     }
 
     [Fact]
