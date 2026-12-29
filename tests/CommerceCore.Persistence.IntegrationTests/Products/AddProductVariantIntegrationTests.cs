@@ -220,7 +220,7 @@ public sealed class AddProductVariantIntegrationTests(
         AddProductVariantCommandHandler addHandler = ActivatorUtilities
             .CreateInstance<AddProductVariantCommandHandler>(scope.ServiceProvider);
 
-        AddProductVariantResult defaultVariant =
+        AddProductVariantResult blackVariant =
             await addHandler.Handle(
                 new AddProductVariantCommand(
                     productId.Value,
@@ -231,7 +231,7 @@ public sealed class AddProductVariantIntegrationTests(
                     IsDefault: true),
                 cancellationToken);
 
-        AddProductVariantResult secondaryVariant =
+        AddProductVariantResult silverVariant =
             await addHandler.Handle(
                 new AddProductVariantCommand(
                     productId.Value,
@@ -244,6 +244,15 @@ public sealed class AddProductVariantIntegrationTests(
 
         ISender sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
+        // The first variant must start as the default, and it also comes first
+        // by SKU and by id. Once the second one is the default, only the
+        // default-first rule puts it in front.
+        await sender.Send(
+            new SetProductDefaultVariantCommand(
+                productId.Value,
+                silverVariant.ProductVariantId),
+            cancellationToken);
+
         GetProductVariantsResult? result = await sender.Send(
             new GetProductVariantsQuery(productId.Value),
             cancellationToken);
@@ -255,15 +264,15 @@ public sealed class AddProductVariantIntegrationTests(
         GetProductVariantListItem first = result.Variants[0];
         GetProductVariantListItem second = result.Variants[1];
 
-        Assert.Equal(defaultVariant.ProductVariantId, first.ProductVariantId);
+        Assert.Equal(silverVariant.ProductVariantId, first.ProductVariantId);
         Assert.True(first.IsDefault);
         Assert.Equal("Draft", first.Status);
-        Assert.Equal("space-black", GetColor(first.Options));
+        Assert.Equal("silver", GetColor(first.Options));
 
-        Assert.Equal(secondaryVariant.ProductVariantId, second.ProductVariantId);
+        Assert.Equal(blackVariant.ProductVariantId, second.ProductVariantId);
         Assert.False(second.IsDefault);
         Assert.Equal("Draft", second.Status);
-        Assert.Equal("silver", GetColor(second.Options));
+        Assert.Equal("space-black", GetColor(second.Options));
     }
 
     [Fact]
