@@ -92,10 +92,11 @@ public sealed class TenantIsolationCoverageIntegrationTests(
         "outbox.messages",
     ];
 
-    // Unique checks bypass row-level security: they see the rows of every tenant. An index that
-    // does not lead with tenant_id therefore lets one tenant block, or detect, another tenant's
-    // value. These primary keys hold only an id that the domain generates and no request can
-    // choose. Add an index here only with a reason why no tenant can choose its value.
+    // Unique checks bypass row-level security: they see the rows of every tenant. If a key has no
+    // tenant_id, one tenant can block, or detect, another tenant's value, so every unique index
+    // must lead with it. These primary keys are the exceptions: they hold only an id that the
+    // domain generates and no request can choose. Add an index here only with a reason why no
+    // tenant can choose its value.
     private static readonly string[] UniqueIndexesWithoutTenantId =
     [
         "catalog.PK_attribute_definitions",
