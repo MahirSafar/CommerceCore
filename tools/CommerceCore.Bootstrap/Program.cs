@@ -1,6 +1,5 @@
+using CommerceCore.Bootstrap;
 using CommerceCore.Persistence;
-using CommerceCore.Platform.Contracts;
-using CommerceCore.Platform.ControlPlane.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 
@@ -15,13 +14,14 @@ try
         configuration,
         "ConnectionStrings:CommerceCoreDatabase");
 
-    string tenantSlug = TenantSlug(Required(configuration, "TENANT_SLUG"));
-    string tenantName = Required(configuration, "TENANT_NAME");
-    string hostName = HostName(Required(configuration, "HOST_NAME"));
-    string marketCode = Optional(configuration, "MARKET_CODE", "AZ")
-        .ToUpperInvariant();
-    string defaultLocale = Optional(configuration, "DEFAULT_LOCALE", "az-AZ");
-    string adminSubject = Required(configuration, "ADMIN_SUBJECT");
+    var request = new TenantProvisioningRequest(
+        TenantSlug: TenantSlug(Required(configuration, "TENANT_SLUG")),
+        TenantName: Required(configuration, "TENANT_NAME"),
+        HostName: HostName(Required(configuration, "HOST_NAME")),
+        MarketCode: Optional(configuration, "MARKET_CODE", "AZ")
+            .ToUpperInvariant(),
+        DefaultLocale: Optional(configuration, "DEFAULT_LOCALE", "az-AZ"),
+        AdminSubject: Required(configuration, "ADMIN_SUBJECT"));
 
     var options = new DbContextOptionsBuilder<CommerceCoreDbContext>()
         .UseNpgsql(connectionString)
@@ -39,85 +39,11 @@ try
             "Database has pending migrations. Apply migrations before bootstrapping.");
     }
 
-    await using var transaction =
-        await dbContext.Database.BeginTransactionAsync();
-
-    Tenant? tenant = await dbContext.Tenants.SingleOrDefaultAsync(
-        item => item.Slug == tenantSlug);
-
-    if (tenant is null)
-    {
-        tenant = Tenant.Create(
-            TenantId.New(),
-            tenantSlug,
-            tenantName);
-
-        dbContext.Tenants.Add(tenant);
-    }
-    else if (!string.Equals(tenant.Name, tenantName, StringComparison.Ordinal))
-    {
-        throw new InvalidOperationException(
-            $"Tenant slug '{tenantSlug}' already belongs to another name.");
-    }
-
-    Storefront? storefront = await dbContext.Storefronts.SingleOrDefaultAsync(
-        item => item.HostName == hostName);
-
-    if (storefront is null)
-    {
-        storefront = Storefront.Create(
-            StorefrontId.New(),
-            tenant.Id,
-            hostName,
-            MarketId.From(marketCode),
-            defaultLocale);
-
-        dbContext.Storefronts.Add(storefront);
-    }
-    else if (storefront.TenantId != tenant.Id ||
-             storefront.MarketCode != marketCode ||
-             storefront.DefaultLocale != defaultLocale ||
-             !storefront.IsActive)
-    {
-        throw new InvalidOperationException(
-            $"Storefront host '{hostName}' already has incompatible settings.");
-    }
-
-    bool hasMembershipForAnotherTenant =
-        await dbContext.TenantMemberships.AnyAsync(
-            item => item.UserSubject == adminSubject &&
-                    item.TenantId != tenant.Id);
-
-    if (hasMembershipForAnotherTenant)
-    {
-        throw new InvalidOperationException(
-            $"User subject '{adminSubject}' already belongs to another tenant.");
-    }
-
-    TenantMembership? existingMembership =
-        await dbContext.TenantMemberships.SingleOrDefaultAsync(
-            item => item.TenantId == tenant.Id &&
-                    item.UserSubject == adminSubject);
-
-    if (existingMembership is null)
-    {
-        dbContext.TenantMemberships.Add(TenantMembership.Create(
-            tenant.Id,
-            adminSubject,
-            TenantMembershipRoles.Admin));
-    }
-    else if (existingMembership.Role != TenantMembershipRoles.Admin ||
-             existingMembership.Status != TenantMembershipStatuses.Active)
-    {
-        throw new InvalidOperationException(
-            $"User subject '{adminSubject}' already has incompatible membership.");
-    }
-
-    await dbContext.SaveChangesAsync();
-    await transaction.CommitAsync();
+    TenantProvisioningResult result = await new TenantProvisioner(dbContext)
+        .ProvisionAsync(request, CancellationToken.None);
 
     Console.WriteLine(
-        $"Bootstrap completed. TenantId={tenant.Id}; Host={hostName}");
+        $"Bootstrap completed. TenantId={result.TenantId}; Host={request.HostName}");
     return 0;
 }
 catch (Exception exception)
