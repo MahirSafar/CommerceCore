@@ -64,6 +64,19 @@ public sealed class AttributeValueBagTests
         Assert.Equal(["blue", "red"], value.OptionCodes);
     }
 
+    [Fact]
+    public void MultiSelect_WithSameCodesInDifferentOrder_AreEqual()
+    {
+        AttributeValue.MultiSelect first =
+            AttributeValue.MultiSelect.Create(["red", "blue"]);
+
+        AttributeValue.MultiSelect second =
+            AttributeValue.MultiSelect.Create(["blue", "red"]);
+
+        Assert.Equal(first, second);
+        Assert.Equal(first.GetHashCode(), second.GetHashCode());
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
